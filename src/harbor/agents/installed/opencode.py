@@ -39,6 +39,9 @@ _WEB_TOOLS = ("websearch", "webfetch")
 
 
 class OpenCodeOptions(InstalledAgentOptions):
+    sep3676: bool = Field(
+        default=False, description="Use the experimental sales-accounting endpoint."
+    )
     variant: Annotated[str | None, Cli("--variant")] = Field(
         default=None, description="Model variant."
     )
@@ -501,6 +504,17 @@ class OpenCode(BaseInstalledAgent):
         # Deep-merge preserves sibling keys within nested dicts (e.g. provider, experimental).
         config = self._deep_merge(copy.deepcopy(self._DEFAULT_CONFIG), config)
         config = self._deep_merge(config, self._opencode_config)
+        if self.model_name and self.model_name.startswith("github-copilot/"):
+            config["enabled_providers"] = ["github-copilot"]
+            if any(server.name == "gw" for server in self.mcp_servers or []):
+                config["permission"] = {
+                    "*": "deny",
+                    "gw_memory-*": "allow",
+                    "gw_excel-*": "allow",
+                    "gw_filesystem-*": "allow",
+                    "gw_local-claim_done": "allow",
+                    "codemode": "allow",
+                }
         if self.options.disable_web_search:
             permission = config.get("permission")
             if not isinstance(permission, dict):
@@ -539,8 +553,15 @@ class OpenCode(BaseInstalledAgent):
 
         # Enable fake VCS for OpenCode
         env["OPENCODE_FAKE_VCS"] = "git"
-        env["XDG_DATA_HOME"] = "/logs/agent/opencode/xdg-data"
-        env["XDG_STATE_HOME"] = "/logs/agent/opencode/xdg-state"
+        if self.model_name.startswith("github-copilot/"):
+            # Copilot device auth must never be collected in the trajectory bundle.
+            env["XDG_DATA_HOME"] = "/run/sep3676/data"
+            env["XDG_STATE_HOME"] = "/run/sep3676/state"
+        else:
+            env["XDG_DATA_HOME"] = "/logs/agent/opencode/xdg-data"
+            env["XDG_STATE_HOME"] = "/logs/agent/opencode/xdg-state"
+        if self.options.sep3676:
+            env["OPENCODE_SEP3676"] = "1"
 
         skills_command = self._build_register_skills_command()
         if skills_command:
@@ -550,6 +571,11 @@ class OpenCode(BaseInstalledAgent):
         if mcp_command:
             await self.exec_as_agent(environment, command=mcp_command, env=env)
 
+        permission_flag = (
+            ""
+            if self.model_name.startswith("github-copilot/")
+            else "--dangerously-skip-permissions "
+        )
         cli_flags = self.build_cli_flags()
         cli_flags_arg = (cli_flags + " ") if cli_flags else ""
         resume_flag = "--continue " if self._resume else ""
@@ -562,7 +588,7 @@ class OpenCode(BaseInstalledAgent):
                 "[ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh; "
                 f"opencode --model={self.model_name} run --format=json "
                 f"{resume_flag}{cli_flags_arg}--thinking "
-                f"--dangerously-skip-permissions -- {escaped_instruction} "
+                f"{permission_flag}-- {escaped_instruction} "
                 f"2>&1 </dev/null | stdbuf -oL tee /logs/agent/opencode.txt"
             ),
             env=env,

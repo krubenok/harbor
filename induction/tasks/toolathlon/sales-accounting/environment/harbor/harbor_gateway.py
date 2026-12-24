@@ -160,6 +160,9 @@ def main() -> None:
     args = parse_args()
     gateway = HarborToolGateway(bundle_file=args.bundle_file, debug=args.debug)
     app = gateway.create_app()
+    if os.getenv("SEP3676") == "1":
+        from sep3676 import install
+        install(app, gateway)
     web.run_app(app, host=args.host, port=args.port)
 
 

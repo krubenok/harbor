@@ -676,3 +676,22 @@ class TestOpenCodeRunCommands:
         assert str(exc_info.value) == (
             "OpenCode emitted error event(s): provider unavailable"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typed", [False, True])
+async def test_copilot_toolathlon_profile(temp_dir, typed):
+    agent = OpenCode(
+        logs_dir=temp_dir,
+        model_name="github-copilot/gpt-6.1-sol",
+        sep3676=typed,
+    )
+    environment = AsyncMock()
+    environment.exec.return_value = AsyncMock(return_code=0, stdout="", stderr="")
+    await agent.run("test", environment, AsyncMock())
+    config, run = environment.exec.call_args_list[-2:]
+    assert "enabled_providers" in config.kwargs["command"]
+    assert "--dangerously-skip-permissions" not in run.kwargs["command"]
+    assert "github-copilot/gpt-6.1-sol" in run.kwargs["command"]
+    assert run.kwargs["env"]["XDG_DATA_HOME"] == "/run/sep3676/data"
+    assert run.kwargs["env"].get("OPENCODE_SEP3676") == ("1" if typed else None)

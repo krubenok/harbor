@@ -1,0 +1,95 @@
+"""No inference. Connect the OpenCode adapter to three real stdio servers via a loopback gateway."""
+
+import asyncio
+import os
+import shutil
+import sys
+import tempfile
+from contextlib import AsyncExitStack
+from pathlib import Path
+from types import SimpleNamespace
+
+from aiohttp import web
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from openpyxl import load_workbook
+
+folder = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(folder / "tasks/toolathlon/sales-accounting/environment/harbor"))
+import sep3676 as sep
+
+
+async def main(root):
+    listing, records, sessions = [], {}, {}
+    task = root / "toolathlon/tasks/finalpool/sales-accounting"
+    async with AsyncExitStack() as stack:
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        shutil.copytree(task / "initial_workspace", work, dirs_exist_ok=True)
+        book = work / "Account_Book.xlsx"
+        sheet = load_workbook(book, read_only=True).active.title
+        for name, command, args in [
+            ("memory", root / "fixtures/node_modules/.bin/mcp-server-memory", []),
+            (
+                "filesystem",
+                root / "fixtures/node_modules/.bin/mcp-server-filesystem",
+                [str(work)],
+            ),
+            ("excel", Path(sys.executable).parent / "excel-mcp-server", ["stdio"]),
+        ]:
+            params = StdioServerParameters(
+                command=str(command),
+                args=args,
+                cwd=str(work),
+                env={
+                    "PATH": os.environ["PATH"],
+                    "MEMORY_FILE_PATH": str(work / "memory/memory.json"),
+                },
+            )
+            streams = await stack.enter_async_context(stdio_client(params))
+            session = await stack.enter_async_context(ClientSession(*streams))
+            await session.initialize()
+            sessions[name] = session
+            for t in (await session.list_tools()).tools:
+                t.inputSchema.setdefault(
+                    "type", "object"
+                )  # Match Toolathlon _tool_to_dict.
+                key = name + "-" + t.name
+                records[key] = SimpleNamespace(
+                    server_name=name, backend_name=t.name, input_schema=t.inputSchema
+                )
+                listing.append(
+                    dict(
+                        name=key,
+                        inputSchema=t.inputSchema,
+                        description=t.description or "",
+                    )
+                )
+
+        async def call(req):
+            p = req["params"]
+            t = records[p["name"]]
+            result = await sessions[t.server_name].call_tool(
+                t.backend_name, p["arguments"]
+            )
+            return {"result": result.model_dump(mode="json", exclude_none=True)}
+
+        app = web.Application()
+        sep.install(
+            app,
+            SimpleNamespace(
+                registry=SimpleNamespace(get=records.get, list_tools=lambda: listing),
+                core=SimpleNamespace(handle_json_rpc=call),
+            ),
+        )
+        runner = web.AppRunner(app)
+        await runner.setup()
+        stack.push_async_callback(runner.cleanup)
+        await web.TCPSite(runner, "127.0.0.1", 8765).start()
+        child = await asyncio.create_subprocess_exec(
+            "node", str(root / "opencode/script/sep3676/smoke.mjs"), str(book), sheet
+        )
+        assert await child.wait() == 0
+
+
+if __name__ == "__main__":
+    asyncio.run(main(Path.cwd()))

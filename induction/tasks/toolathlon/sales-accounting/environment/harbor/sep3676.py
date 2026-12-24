@@ -1,0 +1,140 @@
+"""Opt-in, isolated SEP-3676 profile for sales-accounting. SSE stays unchanged."""
+
+import json
+from jsonschema import Draft202012Validator
+
+REV = "draft-sep-3676"
+KEY = "io.modelcontextprotocol/protocolVersion"
+TEXT = {"type": "string"}
+
+
+def array(item):
+    return {"type": "array", "items": item}
+
+
+def record(**props):
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+ENTITY = record(name=TEXT, entityType=TEXT, observations=array(TEXT))
+EDGE = record(**{"from": TEXT, "to": TEXT, "relationType": TEXT})
+GRAPH = record(entities=array(ENTITY), relations=array(EDGE))
+# The pinned memory server explicitly JSON.stringify's these six return types.
+MEMORY = {
+    "read_graph": GRAPH,
+    "search_nodes": GRAPH,
+    "open_nodes": GRAPH,
+    "create_entities": array(ENTITY),
+    "create_relations": array(EDGE),
+    "add_observations": array(record(entityName=TEXT, addedObservations=array(TEXT))),
+}
+
+
+CELL = record(
+    address=TEXT, row={"type": "integer"}, column={"type": "integer"}, value={}
+)
+SHEET = record(range=TEXT, sheet_name=TEXT, cells=array(CELL))
+EMPTY = {"const": "No data found in specified range"}
+EXCEL = {"oneOf": [SHEET, EMPTY]}
+
+
+def schema(tool):
+    if tool.server_name == "excel" and tool.backend_name == "read_data_from_excel":
+        return EXCEL
+    if tool.server_name == "memory":
+        return MEMORY.get(tool.backend_name, TEXT)
+    return TEXT
+
+
+def failure(message):
+    return dict(resultType="complete", isError=True, result=message, resultSchema=TEXT)
+
+
+def complete(tool, raw):
+    if raw.get("isError"):
+        return failure("Tool execution failed")
+    shape = schema(tool)
+    blocks = raw.get("content", [])
+    if (
+        "structuredContent" in raw
+        and tool.server_name == "excel"
+        and set(raw["structuredContent"]) == {"result"}
+    ):
+        # FastMCP wraps annotated str returns in an object. Require an identical text mirror.
+        if len(blocks) != 1 or raw["structuredContent"]["result"] != blocks[0].get(
+            "text"
+        ):
+            raise ValueError("Conflicting Excel mirrors")
+        raw = {"content": blocks}
+    if shape != TEXT and "structuredContent" in raw:
+        value = raw["structuredContent"]
+    else:
+        if len(blocks) != 1 or blocks[0]["type"] != "text":
+            raise ValueError("Unsupported result shape")
+        text = blocks[0]["text"]
+        if shape == TEXT and "structuredContent" in raw:
+            raise ValueError("Unmapped structured result")
+        if tool.server_name == "excel" and text.startswith("Error:"):
+            return failure("Excel operation failed")
+        value = (
+            text
+            if shape == TEXT or (shape == EXCEL and text == EMPTY["const"])
+            else json.loads(text)
+        )
+    Draft202012Validator(shape).validate(value)
+    runtime = (EMPTY if isinstance(value, str) else SHEET) if shape == EXCEL else shape
+    return dict(resultType="complete", result=value, resultSchema=runtime)
+
+
+async def dispatch(gateway, request, version):
+    rpc = dict(jsonrpc="2.0", id=request.get("id"))
+
+    def error(code, message):
+        return dict(rpc, error=dict(code=code, message=message))
+
+    params = request.get("params", {})
+    if version != REV or params.get("_meta", {}).get(KEY) != REV:
+        return error(-32602, "Expected isolated SEP-3676 revision")
+    method = request.get("method")
+    if method == "server/discover":
+        result = dict(
+            resultType="complete", supportedVersions=[REV], capabilities={"tools": {}}
+        )
+    elif method == "tools/list":
+        tools = [
+            dict(t, outputSchema=schema(gateway.registry.get(t["name"])))
+            for t in gateway.registry.list_tools()
+        ]
+        result = dict(resultType="complete", cacheScope="private", ttlMs=0, tools=tools)
+    elif method == "tools/call":
+        tool = gateway.registry.get(params.get("name"))
+        if not tool:
+            return error(-32602, "Unknown tool")
+        args = params.get("arguments", {})
+        if not Draft202012Validator(tool.input_schema).is_valid(args):
+            result = failure("Tool arguments rejected")
+        else:
+            response = await gateway.core.handle_json_rpc(request)
+            if "error" in response:
+                return error(response["error"]["code"], "Tool protocol failure")
+            try:
+                result = complete(tool, response["result"])
+            except Exception:
+                return error(-32603, "Invalid backend result")
+    else:
+        return error(-32601, "Unknown method")
+    return dict(rpc, result=result)
+
+
+def install(app, gateway):
+    from aiohttp import web
+
+    async def handle(request):
+        if request.headers.get("Origin"):
+            raise web.HTTPForbidden()
+        data = await request.json()
+        return web.json_response(
+            await dispatch(gateway, data, request.headers.get("MCP-Protocol-Version"))
+        )
+
+    app.router.add_post("/sep-3676", handle)
