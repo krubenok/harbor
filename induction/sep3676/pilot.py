@@ -1,0 +1,149 @@
+"""Single-workbook pilot. Run from the parent of harbor, toolathlon and opencode."""
+
+import argparse
+import asyncio
+import json
+import os
+import runpy
+from pathlib import Path
+from aiohttp import web
+import smoke
+
+folder = Path(__file__).resolve().parents[1] / "tasks/toolathlon/sales-accounting"
+
+
+async def pilot(app, gateway, work, task, root, options):
+    counts = {"typed_calls": 0, "legacy_calls": 0, "typed_lists": 0, "legacy_lists": 0}
+
+    async def legacy(request):
+        msg = await request.json()
+        method = msg.get("method")
+        if "id" not in msg:
+            return web.Response(status=202)
+        rpc = {"jsonrpc": "2.0", "id": msg["id"]}
+        if method == "initialize":
+            result = {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "sales-accounting", "version": "1"},
+            }
+        elif method == "tools/list":
+            counts["legacy_lists"] += 1
+            result = {"tools": gateway.registry.list_tools()}
+        elif method == "tools/call" and gateway.registry.get(msg["params"]["name"]):
+            counts["legacy_calls"] += 1
+            result = (await gateway.core.handle_json_rpc(msg))["result"]
+        elif method == "ping":
+            result = {}
+        else:
+            return web.json_response(
+                dict(rpc, error={"code": -32601, "message": "Unknown method"})
+            )
+        return web.json_response(dict(rpc, result=result))
+
+    @web.middleware
+    async def check(request, handler):
+        if request.headers.get("Origin") or request.host != "127.0.0.1:8765":
+            raise web.HTTPForbidden()
+        if request.method == "POST":
+            msg = await request.json()
+            if request.path == "/sep-3676":
+                if msg.get("method") == "tools/list":
+                    counts["typed_lists"] += 1
+                if msg.get("method") == "tools/call":
+                    counts["typed_calls"] += 1
+            if msg.get("method") == "tools/call":
+                params = msg["params"]
+                if params["name"].startswith("excel-"):
+                    for key, value in params.get("arguments", {}).items():
+                        if "path" in key and not Path(value).resolve().is_relative_to(
+                            work
+                        ):
+                            raise web.HTTPForbidden()
+        return await handler(request)
+
+    app.middlewares.append(check)
+    app.router.add_post("/sse", legacy)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 8765).start()
+    try:
+        cli = root / "opencode/script/sep3676"
+        config = json.loads((cli / "copilot.json").read_text())
+        config["mcp"]["gw"].update(protocol="legacy", codemode=options.mode == "code")
+        config["mcp"] = {"servers": config["mcp"]}
+        config["permission"] = {"*": "deny", "gw_*": "allow", "codemode": "allow"}
+        env = dict(
+            os.environ,
+            OPENCODE_TOOLATHLON="1",
+            OPENCODE_CONFIG_CONTENT=json.dumps(config),
+            OPENCODE_SEP3676=str(int(options.typed)),
+        )
+        env.pop("OPENCODE_CONFIG", None)
+        args = ["mcp", "list"]
+        if options.model:
+            args = [
+                "run",
+                "--format",
+                "json",
+                "--model",
+                options.model,
+                (folder / "instruction.md").read_text()
+                + f"\nYour task workspace is {work}. Use the gw tools.",
+            ]
+        proc = await asyncio.create_subprocess_exec(
+            str(cli / "cli"), *args, env=env, stdout=asyncio.subprocess.PIPE
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(
+                proc.communicate(), 900 if options.model else 60
+            )
+        except BaseException:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            raise
+        print(json.dumps(counts))
+        if not options.model:
+            print(stdout.decode())
+        arm = "typed" if options.typed else "legacy"
+        if not options.model and "connected" not in stdout.decode():
+            raise RuntimeError("OpenCode MCP connection failed")
+        if (
+            proc.returncode
+            or not counts[arm + "_lists"]
+            or counts[("legacy" if options.typed else "typed") + "_lists"]
+        ):
+            raise RuntimeError("OpenCode did not discover the expected catalog")
+        if options.model:
+            if not counts[arm + "_calls"]:
+                raise RuntimeError("No tool calls through the selected endpoint")
+            check_local = runpy.run_path(str(task / "evaluation/check_local.py"))[
+                "check_local"
+            ]
+            ok, reason = check_local(str(work), str(task / "groundtruth_workspace"))
+            print(
+                json.dumps(
+                    dict(
+                        model=options.model,
+                        mode=options.mode,
+                        protocol=arm,
+                        passed=ok,
+                        reason=reason,
+                    )
+                )
+            )
+    finally:
+        await runner.cleanup()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--typed", action="store_true")
+    parser.add_argument("--mode", choices=["direct", "code"], default="direct")
+    parser.add_argument(
+        "--model",
+        choices=["github-copilot/claude-sonnet-5.5", "github-copilot/gpt-6.1-sol"],
+    )
+    args = parser.parse_args()
+    asyncio.run(smoke.main(Path.cwd(), pilot, args))

@@ -44,3 +44,29 @@ Confirm the exact model IDs against the signed-in catalog. SONNET_MODEL and SOL_
 ## Remaining qualification
 
 Verify a stock OpenCode Harbor run and the modified build against the original grader. Prevent shell, workspace and network shortcuts around the designated tools. Check direct and Code Mode exposures independently. Compare matched legacy and typed runs on the same task and model. Do not publish raw conversations or credentials.
+
+## Lightweight OpenCode pilot
+
+Use this when the full Harbor task image is too large. The local runner reuses the Toolathlon sales-accounting files, the Harbor instruction, the three pinned stdio servers and the original workbook check. It runs the actual OpenCode source CLI. It omits auxiliary tools, uses loopback HTTP in place of the Harbor SSE transport and adds the temporary workspace path to the instruction. Treat results as an adapted pilot, separate from official benchmark scores.
+
+Check out [OpenCode](https://github.com/krubenok/opencode/tree/sep/3676-toolathlon) and [Harbor](https://github.com/krubenok/harbor/tree/sep/3676-toolathlon) on `sep/3676-toolathlon` and complete the dependency and SDK preparation above. Use a clean private environment with Bun 1.4.4. Run from the common parent. The following checks require no inference.
+
+```sh
+(cd opencode && bun install --frozen-lockfile --ignore-scripts --filter opencode --filter @opencode/cli)
+.venv/bin/python -B harbor/induction/sep3676/pilot.py --mode direct
+.venv/bin/python -B harbor/induction/sep3676/pilot.py --typed --mode code
+```
+
+Both checks require a connected gw server and a catalog request exclusively on the expected endpoint. The separate smoke test above exercises calls without an LLM. Catalog checks alone do not demonstrate that a model used Code Mode.
+
+### Live runs
+
+Use a disposable sandbox containing no personal files or unrelated credentials. The lightweight runner does not provide container isolation. Allow GitHub device login and api.githubcopilot.com. Keep one dedicated private profile across authentication and the run. The helpers use the source CLI under packages/cli. Verify the model identifiers in the signed-in account before running. No alternate provider is used.
+
+```sh
+opencode/script/sep3676/copilot.sh login
+opencode/script/sep3676/copilot.sh check
+.venv/bin/python -B harbor/induction/sep3676/pilot.py --typed --mode code --model github-copilot/gpt-6.1-sol
+```
+
+The other candidate is `github-copilot/claude-sonnet-5.5`. Omit `--typed` for legacy. Use `--mode direct` for direct exposure. Each invocation gets a fresh task workspace. The runner checks that calls reached the expected endpoint and prints counts plus the verifier outcome. Confirm actual model identity and execution mode in private traces before using scores. Avoid uploading the profile, task data or raw logs.

@@ -19,7 +19,7 @@ sys.path.insert(0, str(folder / "tasks/toolathlon/sales-accounting/environment/h
 import sep3676 as sep
 
 
-async def main(root):
+async def main(root, pilot=None, options=None):
     listing, records, sessions = [], {}, {}
     task = root / "toolathlon/tasks/finalpool/sales-accounting"
     async with AsyncExitStack() as stack:
@@ -74,13 +74,13 @@ async def main(root):
             return {"result": result.model_dump(mode="json", exclude_none=True)}
 
         app = web.Application()
-        sep.install(
-            app,
-            SimpleNamespace(
-                registry=SimpleNamespace(get=records.get, list_tools=lambda: listing),
-                core=SimpleNamespace(handle_json_rpc=call),
-            ),
+        gateway = SimpleNamespace(
+            registry=SimpleNamespace(get=records.get, list_tools=lambda: listing),
+            core=SimpleNamespace(handle_json_rpc=call),
         )
+        sep.install(app, gateway)
+        if pilot:
+            return await pilot(app, gateway, work, task, root, options)
         runner = web.AppRunner(app)
         await runner.setup()
         stack.push_async_callback(runner.cleanup)
