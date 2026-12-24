@@ -46,6 +46,13 @@ def summarize(path):
         guidance=grade.get("guidance", False),
         rows=grade.get("rows", False),
         constants=grade.get("constants", False),
+        reuse=grade.get("reuse", False),
+        repetition=path.name.rsplit("-", 1)[-1]
+        if grade.get("reuse") and path.name.endswith(("-1", "-2"))
+        else None,
+        repeated_calls=sum(e.get("repeat", False) for e in events if "mcp_tool" in e)
+        if grade.get("reuse")
+        else None,
         model=grade["model"],
         protocol=protocol,
         mode=grade["mode"],
@@ -72,6 +79,29 @@ def trace(db, row):
     if len(vals) != 1:
         raise ValueError("No unique successful session matching model and usage")
     sid, seconds = vals[0]
+    row["execute_errors"], row["complexity_steps"] = db.execute(
+        """SELECT coalesce(sum(json_extract(data,'$.state.metadata.error')=1),0),
+        coalesce(sum(instr(json_extract(data,'$.state.content'),'Tool data too complex')>0),0)
+        FROM session_part WHERE session_id=? AND type='tool' AND json_extract(data,'$.name')='execute'""",
+        (sid,),
+    ).fetchone()
+    row["multi_call_steps"] = None
+    if row.get("reuse"):
+        if not db.execute(
+            "SELECT 1 FROM codemode_repl_session WHERE session_id=? AND bytes>0", (sid,)
+        ).fetchone():
+            raise ValueError("Missing persistent Code Mode snapshot")
+        row["multi_call_steps"] = db.execute(
+            """
+            SELECT count(*) FROM (
+              SELECT p.rowid FROM session_part p, json_each(p.data,'$.state.metadata.toolCalls') item
+              WHERE p.session_id=? AND p.type='tool' AND json_extract(p.data,'$.name')='execute'
+              AND json_extract(item.value,'$.tool') LIKE 'gw.%'
+              AND json_extract(item.value,'$.status')='completed'
+              GROUP BY p.rowid HAVING count(*) >= 2
+            )""",
+            (sid,),
+        ).fetchone()[0]
     models = db.execute(
         "select distinct json_extract(data,'$.model.providerID')||'/'||json_extract(data,'$.model.id') from session_message where session_id=? and type='assistant'",
         (sid,),

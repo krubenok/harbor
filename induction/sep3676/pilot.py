@@ -13,6 +13,7 @@ folder = Path(__file__).resolve().parents[1] / "tasks/toolathlon"
 
 
 async def pilot(app, gateway, work, task, root, options):
+    seen = set()
     counts = {"typed_calls": 0, "legacy_calls": 0, "typed_lists": 0, "legacy_lists": 0}
 
     async def legacy(request):
@@ -56,7 +57,15 @@ async def pilot(app, gateway, work, task, root, options):
                     counts["typed_calls"] += 1
             if msg.get("method") == "tools/call":
                 params = msg["params"]
-                print(json.dumps({"mcp_tool": params["name"]}))
+                event = {"mcp_tool": params["name"]}
+                if options.reuse:
+                    key = (
+                        params["name"],
+                        json.dumps(params.get("arguments", {}), sort_keys=True),
+                    )
+                    event["repeat"] = key in seen
+                    seen.add(key)
+                print(json.dumps(event))
                 if params["name"].startswith("excel-"):
                     for key, value in params.get("arguments", {}).items():
                         if "path" in key and not Path(value).resolve().is_relative_to(
@@ -94,6 +103,8 @@ async def pilot(app, gateway, work, task, root, options):
             OPENCODE_CONFIG_CONTENT=json.dumps(config),
             OPENCODE_SEP3676=str(int(options.typed)),
         )
+        if options.reuse:
+            env["OPENCODE_FLAGS"] = "full_codemode,codemode_repl"
         env.pop("OPENCODE_CONFIG", None)
         args = ["mcp", "list"]
         if options.model:
@@ -106,6 +117,12 @@ async def pilot(app, gateway, work, task, root, options):
                 (folder / options.task / "instruction.md").read_text()
                 + f"\nYour task workspace is {work}. Use the gw tools.",
             ]
+        if options.model and options.reuse:
+            args[-1] += (
+                "\nKeep intermediate MCP results in persistent Code Mode variables. "
+                "Pass values directly to later calls and return only what you need to decide next. "
+                "Read again when the source may have changed."
+            )
         proc = await asyncio.create_subprocess_exec(
             str(cli / "cli"),
             *args,
@@ -188,6 +205,7 @@ async def pilot(app, gateway, work, task, root, options):
                         task=options.task,
                         guidance=options.guidance,
                         rows=options.rows,
+                        reuse=options.reuse,
                         constants=options.constants,
                         model=options.model,
                         mode=options.mode,
@@ -226,7 +244,10 @@ if __name__ == "__main__":
         default="sales-accounting",
     )
     parser.add_argument("--constants", action="store_true")
+    parser.add_argument("--reuse", action="store_true")
     args = parser.parse_args()
+    if args.reuse and (args.mode != "code" or args.rows or args.guidance):
+        parser.error("--reuse requires plain --mode code")
     if args.constants and not args.rows:
         parser.error("--constants requires --rows")
     if args.rows and not (args.typed and args.mode == "code" and not args.guidance):

@@ -10,7 +10,7 @@ Use Node 24, Python 3.12, uv, pnpm 10.26.1 and an unused loopback port 8765. Sta
 git clone https://github.com/induction-ai/Toolathlon.git toolathlon
 git -C toolathlon checkout 0bddb3d93ff48c2d5c436e480f5a8441267ef004
 git clone https://github.com/krubenok/typescript-sdk.git sdk
-git -C sdk checkout 658b40e3fafa44ccc6995d9b9053bdb3c6bd480b
+git -C sdk checkout 4da30312fe927d61b78217284e7040a95e580b1e
 (cd sdk && pnpm install --frozen-lockfile)
 opencode/script/sep3676/prepare.sh "$PWD/sdk"
 uv venv --python 3.12 .venv
@@ -138,3 +138,15 @@ To compare the same 968 cells with no inference, run the checks from the checkou
 OPENCODE_SEP3676_ROWS=1 SEP3676_CONSTANTS=0 .venv/bin/python -B harbor/induction/sep3676/smoke.py
 OPENCODE_SEP3676_ROWS=1 SEP3676_CONSTANTS=1 .venv/bin/python -B harbor/induction/sep3676/smoke.py
 ```
+
+### Reusing results in persistent Code Mode
+
+Run `harbor/induction/sep3676/qualify.sh reuse > reuse.csv` for 24 live sessions with Haiku and Terra. For each task and model this runs legacy and typed twice, reverses order on the second repetition and uses fresh workspaces. Each arm explicitly enables OpenCode's full Code Mode and persistent REPL. Both receive the same instruction to keep intermediate results in variables, pass values to subsequent calls and read again if the source changes. Neither arm uses the guidance, table display or constant-field experiments. The benchmark permissions stay in effect.
+
+The only protocol difference intended for the program is the result contract. Legacy Code Mode keeps its existing structured results and automatic parsing of JSON-looking text. Typed Code Mode gets validated native values and declared return types. The prototype also uses different loopback endpoints for the two protocols, so elapsed time includes transport differences.
+
+With `--db`, the summarizer requires a persistent REPL snapshot for every reuse run. It counts execute steps completing two or more gateway calls. Those can be parallel or dependent. The repeated call count measures exact tool and argument matches within a session. It includes legitimate verification after writes. No response caching is added. The runner never skips a tool invocation.
+
+Compare matched grades first, then cumulative input and output tokens, steps and repeated calls. Count improvements and regressions by model and task. Two repetitions can expose instability but cannot establish a general performance gain.
+
+For debugging, `execute_errors` counts script errors marked in OpenCode metadata even when the outer tool completed. `complexity_steps` counts stored execute outputs containing the prototype's "Tool data too complex" message. The old SDK fixture at 658b40e capped the entire response at 10,000 JSON nodes. The pinned fixture now allows 32,768 nodes for the result itself and keeps the original schema, depth and text limits. These are local prototype limits. Regenerate the OpenCode bundle after updating the SDK fixture.

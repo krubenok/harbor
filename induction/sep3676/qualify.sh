@@ -4,8 +4,8 @@ set -euo pipefail
 umask 077
 dir=harbor/induction/sep3676
 case ${1:-original} in
-  original|rows|constants) ;;
-  *) echo "usage: $0 [original|rows|constants]" >&2; exit 2 ;;
+  original|rows|constants|reuse) ;;
+  *) echo "usage: $0 [original|rows|constants|reuse]" >&2; exit 2 ;;
 esac
 logs=$(mktemp -d)
 echo "Private logs in $logs" >&2
@@ -23,16 +23,27 @@ for task in sales-accounting excel-market-research excel-data-transformation; do
       arms=(rows constants)
       if (( index % 2 )); then arms=(constants rows); fi
     fi
+    if [[ ${1:-original} == reuse ]]; then
+      arms=(legacy typed typed legacy)
+      if (( index % 2 )); then arms=(typed legacy legacy typed); fi
+    fi
+    run=0
     index=$((index+1))
     for arm in "${arms[@]}"; do
       flags=()
+      suffix=
+      if [[ ${1:-original} == reuse ]]; then
+        flags+=(--reuse)
+        suffix="-$((run/2+1))"
+        run=$((run+1))
+      fi
       if [[ $arm != legacy ]]; then flags+=(--typed); fi
       if [[ $arm == guided ]]; then flags+=(--guidance); fi
       if [[ $arm == rows ]]; then flags+=(--rows); fi
       if [[ $arm == constants ]]; then flags+=(--rows --constants); fi
       echo "$task $model $arm" >&2
       .venv/bin/python -Bu "$dir/pilot.py" --task "$task" --mode code \
-        --model "github-copilot/$model" "${flags[@]}" > "$logs/$task-$model-$arm" 2>&1
+        --model "github-copilot/$model" "${flags[@]}" > "$logs/$task-$model-$arm$suffix" 2>&1
     done
   done
 done
