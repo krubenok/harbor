@@ -114,3 +114,11 @@ Audit local prerequisites against [the 35-task manifest](https://github.com/indu
 ```
 
 The optional database check requires a unique successful OpenCode session matching the model and cache and reasoning counters. It verifies the assistant model and all assistant token totals, excluding ancillary session activity. It measures text stored for execute calls, including discovery and errors. These character counts approximate what the model sees. They exclude non-text content and provider formatting. A successful session can still fail the workbook check.
+
+### SEP-3676 record display experiment
+
+Run `harbor/induction/sep3676/qualify.sh rows > rows.csv` for 12 live sessions comparing typed Code Mode with and without `--rows`. Neither condition uses prompt guidance. To check the full Ledger result without inference, run `OPENCODE_SEP3676_ROWS=1 .venv/bin/python -B harbor/induction/sep3676/smoke.py`. This reconstructs all records from the display and checks them against the validated result.
+
+The OpenCode adapter records the runtime resultSchema after SDK validation. Within one execute call, the host can display a returned array as column names and rows when it equals a validated array of records, all keys match and the representation saves space. The script keeps native values. There is no wire change, additional tool argument or server formatting request. Direct calls and legacy sessions are unchanged.
+
+This prototype follows explicit object properties and array item types. It does not resolve references or infer types from JSON strings. It keeps at most 32 candidate arrays per execution. Equality survives the sandbox copy, so an independently constructed identical array can also match. The normal output limit still applies. The CSV field `row_displays` counts stored execute texts beginning with the display notice. Zero is a valid outcome when the script returns only computed values or a sample.

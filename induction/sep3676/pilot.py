@@ -89,6 +89,7 @@ async def pilot(app, gateway, work, task, root, options):
             os.environ,
             OPENCODE_TOOLATHLON="1",
             OPENCODE_SEP3676_PORT=str(port),
+            OPENCODE_SEP3676_ROWS=str(int(options.rows)),
             OPENCODE_SEP3676_GUIDANCE=str(int(options.guidance)),
             OPENCODE_CONFIG_CONTENT=json.dumps(config),
             OPENCODE_SEP3676=str(int(options.typed)),
@@ -174,12 +175,19 @@ async def pilot(app, gateway, work, task, root, options):
             check_local = runpy.run_path(str(task / "evaluation" / grader))[
                 "check_local"
             ]
-            ok, reason = check_local(str(work), str(task / "groundtruth_workspace"))
+            try:
+                ok, reason = check_local(str(work), str(task / "groundtruth_workspace"))
+            except KeyError as exc:
+                # The upstream market grader exits 1 for missing workbook columns.
+                if options.task != "excel-market-research":
+                    raise
+                ok, reason = False, f"Market workbook missing expected key: {exc}"
             print(
                 json.dumps(
                     dict(
                         task=options.task,
                         guidance=options.guidance,
+                        rows=options.rows,
                         model=options.model,
                         mode=options.mode,
                         protocol=arm,
@@ -206,6 +214,7 @@ if __name__ == "__main__":
         ],
     )
     parser.add_argument("--guidance", action="store_true")
+    parser.add_argument("--rows", action="store_true")
     parser.add_argument(
         "--task",
         choices=[
@@ -216,6 +225,8 @@ if __name__ == "__main__":
         default="sales-accounting",
     )
     args = parser.parse_args()
+    if args.rows and not (args.typed and args.mode == "code" and not args.guidance):
+        parser.error("--rows requires --typed --mode code without --guidance")
     if args.guidance and not (args.typed and args.mode == "code"):
         parser.error("--guidance requires --typed --mode code")
     asyncio.run(smoke.main(Path.cwd(), pilot, args))

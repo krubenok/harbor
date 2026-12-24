@@ -44,6 +44,7 @@ def summarize(path):
     return dict(
         task=grade.get("task", "sales-accounting"),
         guidance=grade.get("guidance", False),
+        rows=grade.get("rows", False),
         model=grade["model"],
         protocol=protocol,
         mode=grade["mode"],
@@ -103,6 +104,12 @@ def trace(db, row):
     """,
         (sid,),
     ).fetchall()
+    row["row_displays"] = db.execute(
+        """SELECT count(*) FROM session_part p, json_each(p.data,'$.state.content') item
+        WHERE p.session_id=? AND p.type='tool' AND json_extract(p.data,'$.name')='execute'
+        AND json_extract(item.value,'$.text') LIKE 'Display only: {columns,rows} represents an array of records in column order.%'""",
+        (sid,),
+    ).fetchone()[0]
     row["execute_text_chars"] = sum(n for (n,) in sizes)
     row["largest_execute_chars"] = max((n for (n,) in sizes), default=0)
 

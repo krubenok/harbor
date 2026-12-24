@@ -3,6 +3,10 @@
 set -euo pipefail
 umask 077
 dir=harbor/induction/sep3676
+case ${1:-original} in
+  original|rows) ;;
+  *) echo "usage: $0 [original|rows]" >&2; exit 2 ;;
+esac
 logs=$(mktemp -d)
 echo "Private logs in $logs" >&2
 opencode/script/sep3676/copilot.sh check >&2
@@ -11,11 +15,16 @@ for task in sales-accounting excel-market-research excel-data-transformation; do
   for model in claude-haiku-5.5 gpt-6.1-terra; do
     arms=(legacy typed guided)
     if (( index % 2 )); then arms=(guided typed legacy); fi
+    if [[ ${1:-original} == rows ]]; then
+      arms=(typed rows)
+      if (( index % 2 )); then arms=(rows typed); fi
+    fi
     index=$((index+1))
     for arm in "${arms[@]}"; do
       flags=()
       if [[ $arm != legacy ]]; then flags+=(--typed); fi
       if [[ $arm == guided ]]; then flags+=(--guidance); fi
+      if [[ $arm == rows ]]; then flags+=(--rows); fi
       echo "$task $model $arm" >&2
       .venv/bin/python -Bu "$dir/pilot.py" --task "$task" --mode code \
         --model "github-copilot/$model" "${flags[@]}" > "$logs/$task-$model-$arm" 2>&1
