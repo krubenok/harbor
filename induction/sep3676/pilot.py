@@ -1,4 +1,4 @@
-"""Single-workbook pilot. Run from the parent of harbor, toolathlon and opencode."""
+"""Workbook pilot. Run from the parent of harbor, toolathlon and opencode."""
 
 import argparse
 import asyncio
@@ -9,7 +9,7 @@ from pathlib import Path
 from aiohttp import web
 import smoke
 
-folder = Path(__file__).resolve().parents[1] / "tasks/toolathlon/sales-accounting"
+folder = Path(__file__).resolve().parents[1] / "tasks/toolathlon"
 
 
 async def pilot(app, gateway, work, task, root, options):
@@ -18,6 +18,8 @@ async def pilot(app, gateway, work, task, root, options):
     async def legacy(request):
         msg = await request.json()
         method = msg.get("method")
+        if options.typed and method in ("tools/list", "tools/call"):
+            raise web.HTTPForbidden()
         if "id" not in msg:
             return web.Response(status=202)
         rpc = {"jsonrpc": "2.0", "id": msg["id"]}
@@ -25,7 +27,7 @@ async def pilot(app, gateway, work, task, root, options):
             result = {
                 "protocolVersion": "2025-03-26",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "sales-accounting", "version": "1"},
+                "serverInfo": {"name": options.task, "version": "1"},
             }
         elif method == "tools/list":
             counts["legacy_lists"] += 1
@@ -43,7 +45,7 @@ async def pilot(app, gateway, work, task, root, options):
 
     @web.middleware
     async def check(request, handler):
-        if request.headers.get("Origin") or request.host != "127.0.0.1:8765":
+        if request.headers.get("Origin") or request.host != f"127.0.0.1:{port}":
             raise web.HTTPForbidden()
         if request.method == "POST":
             msg = await request.json()
@@ -67,11 +69,16 @@ async def pilot(app, gateway, work, task, root, options):
     app.router.add_post("/sse", legacy)
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, "127.0.0.1", 8765).start()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    port = runner.addresses[0][1]
     try:
         cli = root / "opencode/script/sep3676"
         config = json.loads((cli / "copilot.json").read_text())
-        config["mcp"]["gw"].update(protocol="legacy", codemode=options.mode == "code")
+        config["mcp"]["gw"].update(
+            url=f"http://127.0.0.1:{port}/sse",
+            protocol="legacy",
+            codemode=options.mode == "code",
+        )
         config["mcp"] = {"servers": config["mcp"]}
         config["permission"] = {
             "*": "deny",
@@ -81,6 +88,8 @@ async def pilot(app, gateway, work, task, root, options):
         env = dict(
             os.environ,
             OPENCODE_TOOLATHLON="1",
+            OPENCODE_SEP3676_PORT=str(port),
+            OPENCODE_SEP3676_GUIDANCE=str(int(options.guidance)),
             OPENCODE_CONFIG_CONTENT=json.dumps(config),
             OPENCODE_SEP3676=str(int(options.typed)),
         )
@@ -93,7 +102,7 @@ async def pilot(app, gateway, work, task, root, options):
                 "json",
                 "--model",
                 options.model,
-                (folder / "instruction.md").read_text()
+                (folder / options.task / "instruction.md").read_text()
                 + f"\nYour task workspace is {work}. Use the gw tools.",
             ]
         proc = await asyncio.create_subprocess_exec(
@@ -157,13 +166,20 @@ async def pilot(app, gateway, work, task, root, options):
                 raise RuntimeError("No tool calls through the selected endpoint")
             if modes != {options.mode}:
                 raise RuntimeError(f"Expected {options.mode}, observed {sorted(modes)}")
-            check_local = runpy.run_path(str(task / "evaluation/check_local.py"))[
+            grader = (
+                "check_local_improved.py"
+                if options.task == "excel-data-transformation"
+                else "check_local.py"
+            )
+            check_local = runpy.run_path(str(task / "evaluation" / grader))[
                 "check_local"
             ]
             ok, reason = check_local(str(work), str(task / "groundtruth_workspace"))
             print(
                 json.dumps(
                     dict(
+                        task=options.task,
+                        guidance=options.guidance,
                         model=options.model,
                         mode=options.mode,
                         protocol=arm,
@@ -182,7 +198,24 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["direct", "code"], default="direct")
     parser.add_argument(
         "--model",
-        choices=["github-copilot/claude-sonnet-5.5", "github-copilot/gpt-6.1-sol"],
+        choices=[
+            "github-copilot/claude-haiku-5.5",
+            "github-copilot/gpt-6.1-terra",
+            "github-copilot/claude-sonnet-5.5",
+            "github-copilot/gpt-6.1-sol",
+        ],
+    )
+    parser.add_argument("--guidance", action="store_true")
+    parser.add_argument(
+        "--task",
+        choices=[
+            "sales-accounting",
+            "excel-data-transformation",
+            "excel-market-research",
+        ],
+        default="sales-accounting",
     )
     args = parser.parse_args()
+    if args.guidance and not (args.typed and args.mode == "code"):
+        parser.error("--guidance requires --typed --mode code")
     asyncio.run(smoke.main(Path.cwd(), pilot, args))

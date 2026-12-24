@@ -27,7 +27,7 @@ The smoke test creates a disposable copy of the workbook and memory graph. It ex
 
 The upstream tools still speak legacy MCP. The gateway is the SEP server seen by OpenCode. It explicitly maps six Memory operations and one Excel range read from documented serialized results. Empty Excel ranges use the string branch. Other tools default to strings and unsupported structured values fail closed. This is a single-page text and record profile. Audit the remaining operations before scoring, including backend errors encoded as ordinary text.
 
-For the Harbor integration, rebuild the sales-accounting environment including the gateway changes. Set SEP3676=1 in the gateway environment. Prepare the SDK bundle before building the OpenCode branch. Ensure Harbor uses that build instead of installing the latest CLI. Set the Harbor agent option sep3676=true (OPENCODE_SEP3676=1 in the agent process) for typed discovery and invocation. Leave it unset for the control. Only gw at http://127.0.0.1:8765/sse is eligible. SSE still establishes the connection. Typed tools use a separate loopback HTTP endpoint and draft-sep-3676 revision. Report this transport difference when measuring latency. No released MCP revision is repurposed.
+For the Harbor integration, rebuild the sales-accounting environment including the gateway changes. Set SEP3676=1 in the gateway environment. Prepare the SDK bundle before building the OpenCode branch. Ensure Harbor uses that build instead of installing the latest CLI. Set the Harbor agent option sep3676=true (OPENCODE_SEP3676=1 in the agent process) for typed discovery and invocation. Leave it unset for the control. Only gw at http://127.0.0.1:8765/sse is eligible by default. The local pilot sets OPENCODE_SEP3676_PORT to the private loopback port allocated for each run. SSE still establishes the connection. Typed tools use a separate loopback HTTP endpoint and draft-sep-3676 revision. Report this transport difference when measuring latency. No released MCP revision is repurposed.
 
 ## GitHub Copilot
 
@@ -39,7 +39,7 @@ opencode/script/sep3676/copilot.sh login
 opencode/script/sep3676/copilot.sh check
 ```
 
-Confirm the exact model IDs against the signed-in catalog. SONNET_MODEL and SOL_MODEL allow provider-qualified aliases. Use only Copilot, with the reviewed copilot.json configuration in the run process. The catalog check does not prove inference access. Verify the actual provider, model, effort and agent build in a pilot before scheduling more jobs.
+Confirm the exact model IDs against the signed-in catalog. HAIKU_MODEL and TERRA_MODEL allow provider-qualified aliases. Use only Copilot, with the reviewed copilot.json configuration in the run process. The catalog check does not prove inference access. Verify the actual provider, model, effort and agent build in a pilot before scheduling more jobs.
 
 ## Remaining qualification
 
@@ -66,10 +66,10 @@ Use a disposable sandbox containing no personal files or unrelated credentials. 
 ```sh
 opencode/script/sep3676/copilot.sh login
 opencode/script/sep3676/copilot.sh check
-.venv/bin/python -B harbor/induction/sep3676/pilot.py --typed --mode code --model github-copilot/gpt-6.1-sol
+.venv/bin/python -B harbor/induction/sep3676/pilot.py --typed --mode code --model github-copilot/gpt-6.1-terra
 ```
 
-The other candidate is `github-copilot/claude-sonnet-5.5`. Omit `--typed` for legacy. Use `--mode direct` for direct exposure. Each invocation gets a fresh task workspace. The runner checks that calls reached the expected endpoint and prints counts plus the verifier outcome. Confirm actual model identity and execution mode in private traces before using scores. Avoid uploading the profile, task data or raw logs.
+The other candidate is `github-copilot/claude-haiku-5.5`. Omit `--typed` for legacy. Use `--mode direct` for direct exposure. Each invocation gets a fresh task workspace. The runner checks that calls reached the expected endpoint and prints counts plus the verifier outcome. Confirm actual model identity and execution mode in private traces before using scores. Avoid uploading the profile, task data or raw logs.
 
 ### Paired pilot report
 
@@ -83,11 +83,11 @@ To run all eight conditions once, start in the parent folder after authenticatio
 set -eu
 umask 077
 logs=$(mktemp -d)
-for condition in sol-typed-code sonnet-typed-code sol-legacy-code sonnet-legacy-code \
-                 sonnet-legacy-direct sol-typed-direct sonnet-typed-direct sol-legacy-direct
+for condition in terra-typed-code haiku-typed-code terra-legacy-code haiku-legacy-code \
+                 haiku-legacy-direct terra-typed-direct haiku-typed-direct terra-legacy-direct
 do
-  model=gpt-6.1-sol
-  if [[ $condition == sonnet-* ]]; then model=claude-sonnet-5.5; fi
+  model=gpt-6.1-terra
+  if [[ $condition == haiku-* ]]; then model=claude-haiku-5.5; fi
   flags=()
   if [[ $condition == *-typed-* ]]; then flags+=(--typed); fi
   .venv/bin/python -Bu harbor/induction/sep3676/pilot.py "${flags[@]}" \
@@ -97,3 +97,20 @@ done
 ```
 
 The CSV keeps uncached input, cache reads, cache writes, output and reasoning separate. Each step can read the same earlier tokens again. These counters describe provider-reported usage across turns. They do not measure MCP wire bytes or Copilot billing. Agent tool errors count failed calls visible to OpenCode. A program can handle a backend error internally. Use the original workbook verdict for task success.
+
+### Code Mode qualification
+
+Run `harbor/induction/sep3676/qualify.sh > qualification.csv` for 18 live Copilot sessions across three tasks, two models and three conditions. This runs sequentially and reverses condition order for the second model. A failed task grade is recorded. A harness error stops the batch.
+
+Use Haiku 5.5 and GPT-6.1 Terra first. Reserve Sonnet and Sol for confirmation after the grader, routing and trace checks are reliable. Compare the same model and task with and without `--guidance` on `--typed --mode code`. This optional prompt asks for targeted discovery and projection in the program. It leaves the tool values and output limits unchanged. Keep a separate legacy control without guidance. Alternate the order across repetitions.
+
+The default task is sales-accounting. The options `--task excel-market-research` and `--task excel-data-transformation` use the upstream instructions and workbook checks with only Excel and Filesystem. Both omit the terminal server. Report these restricted results separately from full-suite scores. The original grader may print diagnostics, so retain logs privately.
+
+Audit local prerequisites against [the 35-task manifest](https://github.com/induction-ai/context-cup/blob/e9c8f929437659924c7f2314fc87f167a312ce71/suites/toolathlon_local.json) with a checkout named context-cup. The audit checks directories and declared servers. It does not run preprocessing or graders.
+
+```sh
+.venv/bin/python harbor/induction/sep3676/audit.py context-cup/suites/toolathlon_local.json toolathlon > readiness.csv
+.venv/bin/python harbor/induction/sep3676/summarize.py --db "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode-local.db" "$logs"/* > traces.csv
+```
+
+The optional database check requires a unique successful OpenCode session matching the model and cache and reasoning counters. It verifies the assistant model and all assistant token totals, excluding ancillary session activity. It measures text stored for execute calls, including discovery and errors. These character counts approximate what the model sees. They exclude non-text content and provider formatting. A successful session can still fail the workbook check.

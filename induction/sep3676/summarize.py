@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -41,6 +42,8 @@ def summarize(path):
     if not steps or not all(isinstance(s, dict) for s in steps):
         raise ValueError(f"{path}: missing token data")
     return dict(
+        task=grade.get("task", "sales-accounting"),
+        guidance=grade.get("guidance", False),
         model=grade["model"],
         protocol=protocol,
         mode=grade["mode"],
@@ -56,10 +59,64 @@ def summarize(path):
     )
 
 
+def trace(db, row):
+    """Read only aggregate output sizes from matching OpenCode session parts."""
+    vals = db.execute(
+        """select id,round((time_idle-time_created)/1000.0,1) from session_v2
+    where json_extract(model,'$.providerID') || '/' || json_extract(model,'$.id')=?
+    and tokens_cache_read=? and tokens_cache_write=? and tokens_reasoning=? and idle_outcome='succeeded'""",
+        [row[k] for k in ("model", "cache_read", "cache_write", "reasoning")],
+    ).fetchall()
+    if len(vals) != 1:
+        raise ValueError("No unique successful session matching model and usage")
+    sid, seconds = vals[0]
+    models = db.execute(
+        "select distinct json_extract(data,'$.model.providerID')||'/'||json_extract(data,'$.model.id') from session_message where session_id=? and type='assistant'",
+        (sid,),
+    ).fetchall()
+    if models != [(row["model"],)]:
+        raise ValueError("Unexpected assistant model")
+    usage = db.execute(
+        """SELECT sum(json_extract(data,'$.tokens.input')),
+    sum(json_extract(data,'$.tokens.output')), sum(json_extract(data,'$.tokens.reasoning')),
+    sum(json_extract(data,'$.tokens.cache.read')), sum(json_extract(data,'$.tokens.cache.write'))
+    FROM session_message WHERE session_id=? and type='assistant'""",
+        (sid,),
+    ).fetchone()
+    if usage != tuple(
+        row[k]
+        for k in ("input_uncached", "output", "reasoning", "cache_read", "cache_write")
+    ):
+        raise ValueError("Assistant usage differs from step totals")
+    row["session_seconds"] = seconds
+    row["input_including_cache"] = (
+        row["input_uncached"] + row["cache_read"] + row["cache_write"]
+    )
+
+    sizes = db.execute(
+        """
+    SELECT sum(length(json_extract(item.value,'$.text')))
+    FROM session_part p, json_each(p.data,'$.state.content') item
+    WHERE p.session_id=? AND p.type='tool' AND json_extract(p.data,'$.name')='execute'
+      AND json_extract(item.value,'$.type')='text'
+    GROUP BY p.rowid
+    """,
+        (sid,),
+    ).fetchall()
+    row["execute_text_chars"] = sum(n for (n,) in sizes)
+    row["largest_execute_chars"] = max((n for (n,) in sizes), default=0)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("logs", nargs="+", type=Path)
-    rows = [summarize(path) for path in parser.parse_args().logs]
+    parser.add_argument("--db", type=Path)
+    args = parser.parse_args()
+    rows = [summarize(path) for path in args.logs]
+    if args.db:
+        with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
+            for row in rows:
+                trace(db, row)
     writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

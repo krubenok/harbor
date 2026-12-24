@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run from the parent of the three checkouts, using an authenticated private profile.
+set -euo pipefail
+umask 077
+dir=harbor/induction/sep3676
+logs=$(mktemp -d)
+echo "Private logs in $logs" >&2
+opencode/script/sep3676/copilot.sh check >&2
+index=0
+for task in sales-accounting excel-market-research excel-data-transformation; do
+  for model in claude-haiku-5.5 gpt-6.1-terra; do
+    arms=(legacy typed guided)
+    if (( index % 2 )); then arms=(guided typed legacy); fi
+    index=$((index+1))
+    for arm in "${arms[@]}"; do
+      flags=()
+      if [[ $arm != legacy ]]; then flags+=(--typed); fi
+      if [[ $arm == guided ]]; then flags+=(--guidance); fi
+      echo "$task $model $arm" >&2
+      .venv/bin/python -Bu "$dir/pilot.py" --task "$task" --mode code \
+        --model "github-copilot/$model" "${flags[@]}" > "$logs/$task-$model-$arm" 2>&1
+    done
+  done
+done
+.venv/bin/python -B "$dir/summarize.py" --db "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode-local.db" "$logs"/*

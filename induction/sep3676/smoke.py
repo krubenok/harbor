@@ -21,12 +21,16 @@ import sep3676 as sep  # noqa: E402 - load the gateway from the task image sourc
 
 async def main(root, pilot=None, options=None):
     listing, records, sessions = [], {}, {}
-    task = root / "toolathlon/tasks/finalpool/sales-accounting"
+    task = (
+        root
+        / "toolathlon/tasks/finalpool"
+        / (options.task if options else "sales-accounting")
+    )
     async with AsyncExitStack() as stack:
         work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         shutil.copytree(task / "initial_workspace", work, dirs_exist_ok=True)
         book = work / "Account_Book.xlsx"
-        sheet = load_workbook(book, read_only=True).active.title
+
         for name, command, args in [
             ("memory", root / "fixtures/node_modules/.bin/mcp-server-memory", []),
             (
@@ -36,6 +40,8 @@ async def main(root, pilot=None, options=None):
             ),
             ("excel", Path(sys.executable).parent / "excel-mcp-server", ["stdio"]),
         ]:
+            if name == "memory" and task.name != "sales-accounting":
+                continue
             params = StdioServerParameters(
                 command=str(command),
                 args=args,
@@ -92,6 +98,7 @@ async def main(root, pilot=None, options=None):
         await runner.setup()
         stack.push_async_callback(runner.cleanup)
         await web.TCPSite(runner, "127.0.0.1", 8765).start()
+        sheet = load_workbook(book, read_only=True).active.title
         child = await asyncio.create_subprocess_exec(
             "node", str(root / "opencode/script/sep3676/smoke.mjs"), str(book), sheet
         )
