@@ -10,7 +10,7 @@ Use Node 24, Python 3.12, uv, pnpm 10.26.1 and an unused loopback port 8765. Sta
 git clone https://github.com/induction-ai/Toolathlon.git toolathlon
 git -C toolathlon checkout 0bddb3d93ff48c2d5c436e480f5a8441267ef004
 git clone https://github.com/krubenok/typescript-sdk.git sdk
-git -C sdk checkout 4da30312fe927d61b78217284e7040a95e580b1e
+git -C sdk checkout 93ace8ed075c2197ab050d5bc296ce1e462eecf5
 (cd sdk && pnpm install --frozen-lockfile)
 opencode/script/sep3676/prepare.sh "$PWD/sdk"
 uv venv --python 3.12 .venv
@@ -149,7 +149,9 @@ With `--db`, the summarizer requires a persistent REPL snapshot for every reuse 
 
 Compare matched grades first, then cumulative input and output tokens, steps and repeated calls. Count improvements and regressions by model and task. Two repetitions can expose instability but cannot establish a general performance gain.
 
-For debugging, `execute_errors` counts script errors marked in OpenCode metadata even when the outer tool completed. `complexity_steps` counts stored execute outputs containing the prototype's "Tool data too complex" message. The old SDK fixture at 658b40e capped the entire response at 10,000 JSON nodes. The pinned fixture now allows 32,768 nodes for the result itself and keeps the original schema, depth and text limits. These are local prototype limits. Regenerate the OpenCode bundle after updating the SDK fixture.
+For debugging, `execute_errors` counts script errors marked in OpenCode metadata even when the outer tool completed. `complexity_steps` counts stored execute outputs reporting local resource limits, including the old prototype's "Tool data too complex" message.
+
+The typed HTTP adapter defaults to 16 MiB per decoded response. Set `OPENCODE_SEP3676_MAX_RESPONSE_BYTES` to adjust it. There is no default result node or character cap. Set `OPENCODE_SEP3676_MAX_RESULT_NODES` or `OPENCODE_SEP3676_MAX_RESULT_CHARS` for application policy. Validation defaults are 64 levels of nesting, 10,000 schema or envelope nodes and 4,000,000 schema or envelope characters. Override them with `OPENCODE_SEP3676_MAX_DEPTH`, `OPENCODE_SEP3676_MAX_SCHEMA_NODES` and `OPENCODE_SEP3676_MAX_SCHEMA_CHARS`. These settings apply to the typed adapter only. Record overrides with each run. The earlier SDK fixture at 4da3031 capped results at 32,768 nodes. Regenerate the OpenCode bundle after updating the SDK fixture.
 
 ### PDF and spreadsheet tasks
 

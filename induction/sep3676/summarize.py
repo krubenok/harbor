@@ -83,7 +83,8 @@ def trace(db, row):
     sid, seconds = vals[0]
     row["execute_errors"], row["complexity_steps"] = db.execute(
         """SELECT coalesce(sum(json_extract(data,'$.state.metadata.error')=1),0),
-        coalesce(sum(instr(json_extract(data,'$.state.content'),'Tool data too complex')>0),0)
+        coalesce(sum(instr(json_extract(data,'$.state.content'),'Tool data too complex')>0
+            OR instr(json_extract(data,'$.state.content'),'Local resource limit exceeded')>0),0)
         FROM session_part WHERE session_id=? AND type='tool' AND json_extract(data,'$.name')='execute'""",
         (sid,),
     ).fetchone()
