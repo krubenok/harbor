@@ -1,6 +1,9 @@
 {
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.17.5",
     "@modelcontextprotocol/server-filesystem": "^2025.7.1",
-    "@modelcontextprotocol/server-memory": "^2025.4.25"
+    "@modelcontextprotocol/server-memory": "^2025.4.25",
+    "zod": "3.25.76",
+    "zod-to-json-schema": "3.24.5"
   }
 }

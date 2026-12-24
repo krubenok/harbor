@@ -70,3 +70,30 @@ opencode/script/sep3676/copilot.sh check
 ```
 
 The other candidate is `github-copilot/claude-sonnet-5.5`. Omit `--typed` for legacy. Use `--mode direct` for direct exposure. Each invocation gets a fresh task workspace. The runner checks that calls reached the expected endpoint and prints counts plus the verifier outcome. Confirm actual model identity and execution mode in private traces before using scores. Avoid uploading the profile, task data or raw logs.
+
+### Paired pilot report
+
+The pilot records model-visible tool names, completion status, individual MCP call names and OpenCode step token counts. It rejects a mismatch between the requested and observed tool route. Code Mode needs the OpenCode permission named `execute`. Setting the MCP server's `codemode` option alone does not enable it.
+
+Use the fixture lockfile. The pinned Filesystem server needs Zod 3 to publish its input properties, including the required directory path. The check fails before inference if that path is absent. Copilot Enterprise accounts may require network access to `api.enterprise.githubcopilot.com`.
+
+To run all eight conditions once, start in the parent folder after authentication. This uses live inference on the signed-in account. Keep the raw logs private.
+
+```bash
+set -eu
+umask 077
+logs=$(mktemp -d)
+for condition in sol-typed-code sonnet-typed-code sol-legacy-code sonnet-legacy-code \
+                 sonnet-legacy-direct sol-typed-direct sonnet-typed-direct sol-legacy-direct
+do
+  model=gpt-6.1-sol
+  if [[ $condition == sonnet-* ]]; then model=claude-sonnet-5.5; fi
+  flags=()
+  if [[ $condition == *-typed-* ]]; then flags+=(--typed); fi
+  .venv/bin/python -Bu harbor/induction/sep3676/pilot.py "${flags[@]}" \
+    --mode "${condition##*-}" --model "github-copilot/$model" > "$logs/$condition"
+done
+.venv/bin/python harbor/induction/sep3676/summarize.py "$logs"/* > pilot.csv
+```
+
+The CSV keeps uncached input, cache reads, cache writes, output and reasoning separate. Each step can read the same earlier tokens again. These counters describe provider-reported usage across turns. They do not measure MCP wire bytes or Copilot billing. Agent tool errors count failed calls visible to OpenCode. A program can handle a backend error internally. Use the original workbook verdict for task success.

@@ -513,7 +513,7 @@ class OpenCode(BaseInstalledAgent):
                     "gw_excel-*": "allow",
                     "gw_filesystem-*": "allow",
                     "gw_local-claim_done": "allow",
-                    "codemode": "allow",
+                    "execute": "allow",
                 }
         if self.options.disable_web_search:
             permission = config.get("permission")

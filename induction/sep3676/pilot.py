@@ -54,6 +54,7 @@ async def pilot(app, gateway, work, task, root, options):
                     counts["typed_calls"] += 1
             if msg.get("method") == "tools/call":
                 params = msg["params"]
+                print(json.dumps({"mcp_tool": params["name"]}))
                 if params["name"].startswith("excel-"):
                     for key, value in params.get("arguments", {}).items():
                         if "path" in key and not Path(value).resolve().is_relative_to(
@@ -72,7 +73,11 @@ async def pilot(app, gateway, work, task, root, options):
         config = json.loads((cli / "copilot.json").read_text())
         config["mcp"]["gw"].update(protocol="legacy", codemode=options.mode == "code")
         config["mcp"] = {"servers": config["mcp"]}
-        config["permission"] = {"*": "deny", "gw_*": "allow", "codemode": "allow"}
+        config["permission"] = {
+            "*": "deny",
+            "gw_*": "allow",
+            "execute": "allow" if options.mode == "code" else "deny",
+        }
         env = dict(
             os.environ,
             OPENCODE_TOOLATHLON="1",
@@ -92,7 +97,11 @@ async def pilot(app, gateway, work, task, root, options):
                 + f"\nYour task workspace is {work}. Use the gw tools.",
             ]
         proc = await asyncio.create_subprocess_exec(
-            str(cli / "cli"), *args, env=env, stdout=asyncio.subprocess.PIPE
+            str(cli / "cli"),
+            *args,
+            env=env,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
         )
         try:
             stdout, _ = await asyncio.wait_for(
@@ -104,7 +113,35 @@ async def pilot(app, gateway, work, task, root, options):
                 await proc.wait()
             raise
         print(json.dumps(counts))
-        if not options.model:
+        if options.model:
+            modes = set()
+            for line in stdout.splitlines():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                part = event.get("part", {})
+                if event.get("type") == "tool_use":
+                    if part["tool"] == "execute":
+                        modes.add("code")
+                    if part["tool"].startswith("gw_"):
+                        modes.add("direct")
+                    print(
+                        json.dumps(
+                            {"tool": part["tool"], "status": part["state"]["status"]}
+                        )
+                    )
+                elif event.get("type") == "step_finish":
+                    print(
+                        json.dumps(
+                            {"tokens": part.get("tokens"), "finish": part.get("reason")}
+                        )
+                    )
+                elif event.get("type") == "error":
+                    raise RuntimeError(
+                        "OpenCode error: " + event["error"].get("name", "unknown")
+                    )
+        else:
             print(stdout.decode())
         arm = "typed" if options.typed else "legacy"
         if not options.model and "connected" not in stdout.decode():
@@ -118,6 +155,8 @@ async def pilot(app, gateway, work, task, root, options):
         if options.model:
             if not counts[arm + "_calls"]:
                 raise RuntimeError("No tool calls through the selected endpoint")
+            if modes != {options.mode}:
+                raise RuntimeError(f"Expected {options.mode}, observed {sorted(modes)}")
             check_local = runpy.run_path(str(task / "evaluation/check_local.py"))[
                 "check_local"
             ]

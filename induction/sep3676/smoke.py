@@ -16,7 +16,7 @@ from openpyxl import load_workbook
 
 folder = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(folder / "tasks/toolathlon/sales-accounting/environment/harbor"))
-import sep3676 as sep
+import sep3676 as sep  # noqa: E402 - load the gateway from the task image source.
 
 
 async def main(root, pilot=None, options=None):
@@ -54,6 +54,13 @@ async def main(root, pilot=None, options=None):
                     "type", "object"
                 )  # Match Toolathlon _tool_to_dict.
                 key = name + "-" + t.name
+                if (
+                    key == "filesystem-list_directory"
+                    and "path" not in t.inputSchema.get("properties", {})
+                ):
+                    raise RuntimeError(
+                        "Filesystem path schema missing. Install the pinned fixture dependencies."
+                    )
                 records[key] = SimpleNamespace(
                     server_name=name, backend_name=t.name, input_schema=t.inputSchema
                 )
