@@ -88,6 +88,9 @@ async def main(root, pilot=None, options=None):
 
         app = web.Application()
         gateway = SimpleNamespace(
+            constants=options.constants
+            if options
+            else os.environ.get("SEP3676_CONSTANTS") == "1",
             registry=SimpleNamespace(get=records.get, list_tools=lambda: listing),
             core=SimpleNamespace(handle_json_rpc=call),
         )

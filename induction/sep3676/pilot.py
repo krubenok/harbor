@@ -188,6 +188,7 @@ async def pilot(app, gateway, work, task, root, options):
                         task=options.task,
                         guidance=options.guidance,
                         rows=options.rows,
+                        constants=options.constants,
                         model=options.model,
                         mode=options.mode,
                         protocol=arm,
@@ -224,7 +225,10 @@ if __name__ == "__main__":
         ],
         default="sales-accounting",
     )
+    parser.add_argument("--constants", action="store_true")
     args = parser.parse_args()
+    if args.constants and not args.rows:
+        parser.error("--constants requires --rows")
     if args.rows and not (args.typed and args.mode == "code" and not args.guidance):
         parser.error("--rows requires --typed --mode code without --guidance")
     if args.guidance and not (args.typed and args.mode == "code"):

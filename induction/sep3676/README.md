@@ -122,3 +122,19 @@ Run `harbor/induction/sep3676/qualify.sh rows > rows.csv` for 12 live sessions c
 The OpenCode adapter records the runtime resultSchema after SDK validation. Within one execute call, the host can display a returned array as column names and rows when it equals a validated array of records, all keys match and the representation saves space. The script keeps native values. There is no wire change, additional tool argument or server formatting request. Direct calls and legacy sessions are unchanged.
 
 This prototype follows explicit object properties and array item types. It does not resolve references or infer types from JSON strings. It keeps at most 32 candidate arrays per execution. Equality survives the sandbox copy, so an independently constructed identical array can also match. The normal output limit still applies. The CSV field `row_displays` counts stored execute texts beginning with the display notice. Zero is a valid outcome when the script returns only computed values or a sample.
+
+### Narrowed runtime schemas with constant fields
+
+Run `harbor/induction/sep3676/qualify.sh constants > constants.csv` for 12 live Copilot sessions. Both arms enable row display. The treatment adds `--constants` to the pilot. Only the gateway's runtime schema selection changes. The advertised union, tool inputs, program values and prompt stay identical.
+
+The Excel gateway knows a fixed schema for a range where every cell reports `validation: {has_validation: false}`. It checks this branch before returning it as the resultSchema for three or more cells. Mixed or missing validation data keeps the original sheet schema. The server never generates schemas from arbitrary cell contents. The narrower schema adds 61 bytes in compact JSON. The tool still sends all cells over MCP.
+
+For a validated record array the host can display a field once under `shared` when the runtime schema declares a literal const, every record has that exact value and factoring it out saves space. The host reads the shared value from the result. The model sees a short explanation and the script still receives the original array. This prototype does not resolve schema references. The CSV counts execute responses with this display notice under `shared_displays`. A script can compute a result without ever displaying an eligible table.
+
+To compare the same 968 cells with no inference, run the checks from the checkout parent. Each smoke test reconstructs the original records and checks equality.
+
+```sh
+.venv/bin/python -B harbor/induction/sep3676/test_constants.py
+OPENCODE_SEP3676_ROWS=1 SEP3676_CONSTANTS=0 .venv/bin/python -B harbor/induction/sep3676/smoke.py
+OPENCODE_SEP3676_ROWS=1 SEP3676_CONSTANTS=1 .venv/bin/python -B harbor/induction/sep3676/smoke.py
+```

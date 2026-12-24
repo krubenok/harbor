@@ -34,6 +34,11 @@ CELL = record(
     address=TEXT, row={"type": "integer"}, column={"type": "integer"}, value={}
 )
 SHEET = record(range=TEXT, sheet_name=TEXT, cells=array(CELL))
+# This is a fixed server-defined branch. Never copy arbitrary tool data into schemas.
+PLAIN_CELL = record(
+    **CELL["properties"], validation={"const": {"has_validation": False}}
+)
+PLAIN_SHEET = record(range=TEXT, sheet_name=TEXT, cells=array(PLAIN_CELL))
 EMPTY = {"const": "No data found in specified range"}
 EXCEL = {"oneOf": [SHEET, EMPTY]}
 
@@ -50,7 +55,7 @@ def failure(message):
     return dict(resultType="complete", isError=True, result=message, resultSchema=TEXT)
 
 
-def complete(tool, raw):
+def complete(tool, raw, *, constants=False):
     if raw.get("isError"):
         return failure("Tool execution failed")
     shape = schema(tool)
@@ -83,6 +88,9 @@ def complete(tool, raw):
         )
     Draft202012Validator(shape).validate(value)
     runtime = (EMPTY if isinstance(value, str) else SHEET) if shape == EXCEL else shape
+    if constants and runtime is SHEET and len(value["cells"]) >= 3:
+        if Draft202012Validator(PLAIN_SHEET).is_valid(value):
+            runtime = PLAIN_SHEET
     return dict(resultType="complete", result=value, resultSchema=runtime)
 
 
@@ -118,7 +126,11 @@ async def dispatch(gateway, request, version):
             if "error" in response:
                 return error(response["error"]["code"], "Tool protocol failure")
             try:
-                result = complete(tool, response["result"])
+                result = complete(
+                    tool,
+                    response["result"],
+                    constants=getattr(gateway, "constants", False),
+                )
             except Exception:
                 return error(-32603, "Invalid backend result")
     else:
