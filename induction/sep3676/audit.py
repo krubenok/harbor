@@ -16,6 +16,13 @@ def audit(suite, checkout):
         spec = tomllib.loads((folder / "task.toml").read_text())
         servers = set(spec["metadata"]["needed_mcp_servers"])
         missing = servers - {"memory", "excel", "filesystem"}
+        pdf_task = name in {
+            "course-schedule",
+            "reimbursement-form-filler",
+            "university-course-selection",
+        }
+        if pdf_task:
+            missing.discard("pdf-tools")
         source = checkout / "tasks" / spec["environment"]["env"]["TOOLATHLON_TASK"]
         ready = (folder / "instruction.md").is_file() and all(
             (source / part).is_dir()
@@ -24,6 +31,8 @@ def audit(suite, checkout):
         status = "unqualified"
         if ready and name == "sales-accounting" and not missing:
             status = "pilot"
+        if ready and pdf_task and missing in ({"terminal"}, {"fetch"}):
+            status = "restricted"
         if (
             ready
             and name in {"excel-market-research", "excel-data-transformation"}

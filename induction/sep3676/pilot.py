@@ -1,15 +1,46 @@
 """Workbook pilot. Run from the parent of harbor, toolathlon and opencode."""
 
 import argparse
+import ast
 import asyncio
 import json
 import os
+import re
 import runpy
+import sys
 from pathlib import Path
-from aiohttp import web
+from types import ModuleType
+from unittest.mock import patch
+
 import smoke
+from aiohttp import web
 
 folder = Path(__file__).resolve().parents[1] / "tasks/toolathlon"
+
+
+def local_check(task):
+    grader = (
+        "check_local_improved.py"
+        if task.name == "excel-data-transformation"
+        else "check_local.py"
+    )
+    path = task / "evaluation" / grader
+    if task.name not in smoke.PDF_TASKS:
+        return runpy.run_path(str(path))["check_local"]
+    # Load only the two upstream pure functions the graders import. Importing
+    # all of helper.py also pulls in cloud provider clients and agent configuration.
+    source = task.parents[2] / "utils/general/helper.py"
+    module = ast.parse(source.read_text())
+    module.body = [
+        f
+        for f in module.body
+        if isinstance(f, ast.FunctionDef) and f.name in {"normalize_str", "read_jsonl"}
+    ]
+    helpers = ModuleType("utils.general.helper")
+    helpers.__dict__.update(json=json, re=re)
+    exec(compile(module, str(source), "exec"), helpers.__dict__)
+    with patch.dict(sys.modules, {"utils.general.helper": helpers}):
+        return runpy.run_path(str(path))["check_local"]
 
 
 async def pilot(app, gateway, work, task, root, options):
@@ -184,16 +215,21 @@ async def pilot(app, gateway, work, task, root, options):
                 raise RuntimeError("No tool calls through the selected endpoint")
             if modes != {options.mode}:
                 raise RuntimeError(f"Expected {options.mode}, observed {sorted(modes)}")
-            grader = (
-                "check_local_improved.py"
-                if options.task == "excel-data-transformation"
-                else "check_local.py"
-            )
-            check_local = runpy.run_path(str(task / "evaluation" / grader))[
-                "check_local"
-            ]
+            check_local = local_check(task)
             try:
                 ok, reason = check_local(str(work), str(task / "groundtruth_workspace"))
+            except (FileNotFoundError, json.JSONDecodeError) as exc:
+                if (
+                    options.task != "course-schedule"
+                    or not (
+                        task / "groundtruth_workspace/exam_schedule.jsonl"
+                    ).is_file()
+                ):
+                    raise
+                ok, reason = (
+                    False,
+                    f"Missing or malformed exam_schedule.jsonl ({type(exc).__name__})",
+                )
             except KeyError as exc:
                 # The upstream market grader exits 1 for missing workbook columns.
                 if options.task != "excel-market-research":
@@ -240,6 +276,7 @@ if __name__ == "__main__":
             "sales-accounting",
             "excel-data-transformation",
             "excel-market-research",
+            *smoke.PDF_TASKS,
         ],
         default="sales-accounting",
     )

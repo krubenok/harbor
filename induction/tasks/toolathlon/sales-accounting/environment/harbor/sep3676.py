@@ -62,14 +62,14 @@ def complete(tool, raw, *, constants=False):
     blocks = raw.get("content", [])
     if (
         "structuredContent" in raw
-        and tool.server_name == "excel"
+        and tool.server_name in {"excel", "pdf-tools"}
         and set(raw["structuredContent"]) == {"result"}
     ):
         # FastMCP wraps annotated str returns in an object. Require an identical text mirror.
         if len(blocks) != 1 or raw["structuredContent"]["result"] != blocks[0].get(
             "text"
         ):
-            raise ValueError("Conflicting Excel mirrors")
+            raise ValueError("Conflicting FastMCP mirrors")
         raw = {"content": blocks}
     if shape != TEXT and "structuredContent" in raw:
         value = raw["structuredContent"]
@@ -79,8 +79,8 @@ def complete(tool, raw, *, constants=False):
         text = blocks[0]["text"]
         if shape == TEXT and "structuredContent" in raw:
             raise ValueError("Unmapped structured result")
-        if tool.server_name == "excel" and text.startswith("Error:"):
-            return failure("Excel operation failed")
+        if tool.server_name in {"excel", "pdf-tools"} and text.startswith("Error:"):
+            return failure(f"{tool.server_name} operation failed")
         value = (
             text
             if shape == TEXT or (shape == EXCEL and text == EMPTY["const"])

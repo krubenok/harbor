@@ -4,26 +4,32 @@ set -euo pipefail
 umask 077
 dir=harbor/induction/sep3676
 case ${1:-original} in
-  original|rows|constants|reuse) ;;
-  *) echo "usage: $0 [original|rows|constants|reuse]" >&2; exit 2 ;;
+  original|rows|constants|reuse|pdf) ;;
+  *) echo "usage: $0 [original|rows|constants|reuse|pdf]" >&2; exit 2 ;;
 esac
 logs=$(mktemp -d)
 echo "Private logs in $logs" >&2
 opencode/script/sep3676/copilot.sh check >&2
 index=0
-for task in sales-accounting excel-market-research excel-data-transformation; do
+tasks=(sales-accounting excel-market-research excel-data-transformation)
+profile=${1:-original}
+if [[ $profile == pdf ]]; then
+  tasks=(course-schedule reimbursement-form-filler university-course-selection)
+  profile=reuse
+fi
+for task in "${tasks[@]}"; do
   for model in claude-haiku-5.5 gpt-6.1-terra; do
     arms=(legacy typed guided)
     if (( index % 2 )); then arms=(guided typed legacy); fi
-    if [[ ${1:-original} == rows ]]; then
+    if [[ $profile == rows ]]; then
       arms=(typed rows)
       if (( index % 2 )); then arms=(rows typed); fi
     fi
-    if [[ ${1:-original} == constants ]]; then
+    if [[ $profile == constants ]]; then
       arms=(rows constants)
       if (( index % 2 )); then arms=(constants rows); fi
     fi
-    if [[ ${1:-original} == reuse ]]; then
+    if [[ $profile == reuse ]]; then
       arms=(legacy typed typed legacy)
       if (( index % 2 )); then arms=(typed legacy legacy typed); fi
     fi
@@ -32,7 +38,7 @@ for task in sales-accounting excel-market-research excel-data-transformation; do
     for arm in "${arms[@]}"; do
       flags=()
       suffix=
-      if [[ ${1:-original} == reuse ]]; then
+      if [[ $profile == reuse ]]; then
         flags+=(--reuse)
         suffix="-$((run/2+1))"
         run=$((run+1))

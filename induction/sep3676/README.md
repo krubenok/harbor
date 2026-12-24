@@ -150,3 +150,23 @@ With `--db`, the summarizer requires a persistent REPL snapshot for every reuse 
 Compare matched grades first, then cumulative input and output tokens, steps and repeated calls. Count improvements and regressions by model and task. Two repetitions can expose instability but cannot establish a general performance gain.
 
 For debugging, `execute_errors` counts script errors marked in OpenCode metadata even when the outer tool completed. `complexity_steps` counts stored execute outputs containing the prototype's "Tool data too complex" message. The old SDK fixture at 658b40e capped the entire response at 10,000 JSON nodes. The pinned fixture now allows 32,768 nodes for the result itself and keeps the original schema, depth and text limits. These are local prototype limits. Regenerate the OpenCode bundle after updating the SDK fixture.
+
+### PDF and spreadsheet tasks
+
+Use the existing pinned Toolathlon checkout. The PDF server needs a separate Python environment because it requires a newer MCP library than the Excel fixture. Run these commands from the checkout parent.
+
+```sh
+uv venv --python 3.12 .pdf-venv
+uv pip install --python .pdf-venv/bin/python pdf-tools-mcp==0.1.4 mcp==1.30.0
+harbor/induction/sep3676/qualify.sh pdf > pdf.csv
+```
+
+This runs 24 live sessions using the same paired reuse profile. To run just one condition, pass `--task course-schedule --reuse --mode code --model github-copilot/gpt-6.1-terra` to pilot.py. Add `--typed` for SEP-3676. The pilot uses Toolathlon's PDF wrapper, limits PDF access to local reads and searches, and checks FastMCP's text mirror before returning strings on the typed endpoint. The original check_local functions use two pure functions loaded from Toolathlon's helper.py without importing its agent stack.
+
+| Task | Tool chain | Omitted server |
+| --- | --- | --- |
+| course-schedule | Memory, Filesystem, timetable PDF and Excel exam list to JSONL | fetch |
+| reimbursement-form-filler | 40 local PDF receipts to the Excel expense template | terminal |
+| university-course-selection | Search a 318-page course catalog and produce one workbook per feasible timetable | terminal |
+
+These are restricted runs. Both protocols use identical server access and fixture copies. The reimbursement task says “last three months” but the template and receipts specify April through June 2025. Keep the prompt and original grader unchanged when comparing protocols. A model that asks for clarification without creating a workbook fails the file check. Report that separately from calculation mistakes.

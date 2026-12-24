@@ -58,6 +58,8 @@ def summarize(path):
         mode=grade["mode"],
         passed=grade["passed"],
         mcp_calls=len(calls),
+        pdf_calls=sum(name.startswith("pdf-tools-") for name in calls),
+        excel_calls=sum(name.startswith("excel-") for name in calls),
         model_steps=len(steps),
         agent_tool_errors=sum(t["status"] == "error" for t in tools),
         input_uncached=sum(t["input"] for t in steps),

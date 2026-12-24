@@ -4,6 +4,7 @@ import asyncio
 import os
 import shutil
 import sys
+import tarfile
 import tempfile
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -18,6 +19,12 @@ folder = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(folder / "tasks/toolathlon/sales-accounting/environment/harbor"))
 import sep3676 as sep  # noqa: E402 - load the gateway from the task image source.
 
+PDF_TASKS = (
+    "course-schedule",
+    "reimbursement-form-filler",
+    "university-course-selection",
+)
+
 
 async def main(root, pilot=None, options=None):
     listing, records, sessions = [], {}, {}
@@ -29,6 +36,17 @@ async def main(root, pilot=None, options=None):
     async with AsyncExitStack() as stack:
         work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         shutil.copytree(task / "initial_workspace", work, dirs_exist_ok=True)
+        if task.name == "reimbursement-form-filler":
+            archive = work / "bills/bills.tar.gz"
+            with tarfile.open(archive) as bundle:
+                bundle.extractall(
+                    archive.parent,
+                    members=[
+                        m for m in bundle if m.isfile() and m.name.endswith(".pdf")
+                    ],
+                    filter="data",
+                )
+            archive.unlink()
         book = work / "Account_Book.xlsx"
 
         for name, command, args in [
@@ -39,8 +57,27 @@ async def main(root, pilot=None, options=None):
                 [str(work)],
             ),
             ("excel", Path(sys.executable).parent / "excel-mcp-server", ["stdio"]),
+            (
+                "pdf-tools",
+                root / ".pdf-venv/bin/python",
+                [
+                    str(
+                        root
+                        / "toolathlon/utils/local_servers/pdf_tools_local_wrapper.py"
+                    ),
+                    "--workspace_path",
+                    str(work),
+                    "--tempfile_dir",
+                    str(work / ".pdf_tools_tempfiles"),
+                ],
+            ),
         ]:
-            if name == "memory" and task.name != "sales-accounting":
+            if name == "pdf-tools" and task.name not in PDF_TASKS:
+                continue
+            if name == "memory" and task.name not in (
+                "sales-accounting",
+                "course-schedule",
+            ):
                 continue
             params = StdioServerParameters(
                 command=str(command),
@@ -56,6 +93,11 @@ async def main(root, pilot=None, options=None):
             await session.initialize()
             sessions[name] = session
             for t in (await session.list_tools()).tools:
+                if name == "pdf-tools" and t.name in (
+                    "merge_pdfs",
+                    "extract_pdf_pages",
+                ):
+                    continue
                 t.inputSchema.setdefault(
                     "type", "object"
                 )  # Match Toolathlon _tool_to_dict.
@@ -81,6 +123,24 @@ async def main(root, pilot=None, options=None):
         async def call(req):
             p = req["params"]
             t = records[p["name"]]
+            if t.server_name == "pdf-tools" and "pdf_file_path" in p["arguments"]:
+                path = p["arguments"]["pdf_file_path"]
+                if (
+                    not isinstance(path, str)
+                    or "://" in path
+                    or not (work / path).resolve().is_relative_to(work)
+                ):
+                    return {
+                        "result": {
+                            "isError": True,
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Only local workspace PDFs allowed",
+                                }
+                            ],
+                        }
+                    }
             result = await sessions[t.server_name].call_tool(
                 t.backend_name, p["arguments"]
             )
