@@ -1,29 +1,38 @@
 # SEP-3676 · OpenCode and Toolathlon
 
-The first check exercises the existing sales-accounting fixture and three real MCP servers. It runs the OpenCode adapter directly under Node, without a model or the Harbor job runner. It cannot establish model performance.
+The first check exercises the existing sales-accounting fixture and three real MCP servers. It runs the OpenCode adapter under Bun using the public SDK, without a model or the Harbor job runner. This smoke test checks integration only. See the [paired SDK comparison](sdk-ptc/README.md) for live PTC-Bench runs.
 
 ## Reproduce the check
 
-Use Node 24, Python 3.12, uv, pnpm 10.26.1 and an unused loopback port 8765. Start in a directory containing the modified harbor and opencode branches, named exactly as below. Their bases are induction-ai/harbor at 9a3cbee160e9340ce0f244626c0aa74ca6e76232 and anomalyco/opencode at 1df3dca34ca83a4894fb6c1bf90c84ebbb2cf3ac. For a patch distribution, clone each base and apply its matching patch with git am.
+Use Node 24, Bun 1.4.4, Python 3.12, uv, pnpm 10.26.1 and an unused loopback port 8765. Start in a directory containing the modified harbor and opencode branches, named exactly as below. Their bases are induction-ai/harbor at 9a3cbee160e9340ce0f244626c0aa74ca6e76232 and anomalyco/opencode at 1df3dca34ca83a4894fb6c1bf90c84ebbb2cf3ac. For a patch distribution, clone each base and apply its matching patch with git am.
 
 ```sh
 git clone https://github.com/induction-ai/Toolathlon.git toolathlon
 git -C toolathlon checkout 0bddb3d93ff48c2d5c436e480f5a8441267ef004
 git clone https://github.com/krubenok/typescript-sdk.git sdk
-git -C sdk checkout 075254727501c52b6c31f8e5164483582fccb1ab
+git -C sdk checkout 2570b9600a2f377e7e260099c21515905355fba8
+git -C opencode checkout 2cfe2e50f99b2249684c04091a1b37a0f69250ec
 (cd sdk && pnpm install --frozen-lockfile)
+(cd opencode && bun install --frozen-lockfile --ignore-scripts)
 opencode/script/sep3676/prepare.sh "$PWD/sdk"
 uv venv --python 3.12 .venv
 uv pip install -r harbor/induction/sep3676/requirements.txt
 mkdir -p fixtures
 cp harbor/induction/sep3676/fixtures/package*.json fixtures/
 npm ci --prefix fixtures
+.venv/bin/python -B -m unittest discover -s harbor/induction/sep3676 -p 'test_*.py'
 .venv/bin/python -B harbor/induction/sep3676/smoke.py
 ```
 
-The smoke test creates a disposable copy of the workbook and memory graph. It expects 41 remote tools, 15 graph entities and four cells. It checks chained memory calls, lists files, writes a value from Memory into the copied workbook and reads it back. It checks argument errors, unknown tools and rejection of a nonexperimental version. No inference credentials are needed. The smoke registry omits Harbor auxiliary tools.
+The smoke test creates a disposable copy of the workbook and memory graph. It expects 41 remote tools, 15 graph entities and four cells. It checks chained memory calls, lists files, writes a value from Memory into the copied workbook and reads it back. It also checks rejected arguments, local rejection of unknown tool names, and exact preservation of a JSON-looking string as it passes from a file into an Excel cell. No inference credentials are needed. The smoke registry omits Harbor auxiliary tools.
 
-## Typed Code Mode calls
+The published filesystem fixture uses a draft-07 dialect tag on eleven inputs. The gateway converts the subset shared with JSON Schema 2020-12 and refuses unknown draft-07 keywords. The SDK validates the declared input dialect before sending a call.
+
+## Earlier Toolathlon experiments
+
+The remaining sections document the [earlier gateway and adapter](https://github.com/krubenok/harbor/tree/1a1f8efbcaa2737d80d8251a818e05643dfdc0aa/induction/sep3676). Use the OpenCode and SDK revisions linked there to repeat those trials.
+
+### Typed Code Mode calls
 
 The typed adapter prepares validators on discovery and reuses them while the advertised schema stays unchanged. Each discovery schema has an isolated cache for its most recent runtime schema. An ordinary Code Mode call returns the native value. A direct call still has a text view. Search renders compact return types and documents the optional second argument on dynamic and union results.
 

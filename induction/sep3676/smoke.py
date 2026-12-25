@@ -113,11 +113,11 @@ async def main(root, pilot=None, options=None):
                     server_name=name, backend_name=t.name, input_schema=t.inputSchema
                 )
                 listing.append(
-                    dict(
-                        name=key,
-                        inputSchema=t.inputSchema,
-                        description=t.description or "",
-                    )
+                    {
+                        "name": key,
+                        "inputSchema": t.inputSchema,
+                        "description": t.description or "",
+                    }
                 )
 
         async def call(req):
@@ -163,7 +163,7 @@ async def main(root, pilot=None, options=None):
         await web.TCPSite(runner, "127.0.0.1", 8765).start()
         sheet = load_workbook(book, read_only=True).active.title
         child = await asyncio.create_subprocess_exec(
-            "node", str(root / "opencode/script/sep3676/smoke.mjs"), str(book), sheet
+            "bun", str(root / "opencode/script/sep3676/smoke.mjs"), str(book), sheet
         )
         assert await child.wait() == 0
 

@@ -1,6 +1,7 @@
 """Opt-in, isolated SEP-3676 profile for sales-accounting. SSE stays unchanged."""
 
 import json
+
 from jsonschema import Draft202012Validator
 
 REV = "draft-sep-3676"
@@ -43,6 +44,43 @@ EMPTY = {"const": "No data found in specified range"}
 EXCEL = {"oneOf": [SHEET, EMPTY]}
 
 
+def input_schema(tool):
+    """Project only the pinned filesystem server's compatible draft-07 subset."""
+    source = tool.input_schema
+    if (
+        tool.server_name != "filesystem"
+        or source.get("$schema") != "http://json-schema.org/draft-07/schema#"
+    ):
+        return source
+
+    def check(node):
+        # In particular, draft-07 tuple items and dependencies need real
+        # translation. Refuse unfamiliar vocabulary instead of relabeling it.
+        if not isinstance(node, dict) or node.keys() - {
+            "type",
+            "description",
+            "required",
+            "default",
+            "enum",
+            "properties",
+            "items",
+            "additionalProperties",
+        }:
+            raise ValueError("Unsupported filesystem input schema")
+        for child in node.get("properties", {}).values():
+            check(child)
+        if "items" in node:
+            check(node["items"])
+        if not isinstance(node.get("additionalProperties", True), bool):
+            check(node["additionalProperties"])
+
+    translated = {key: value for key, value in source.items() if key != "$schema"}
+    check(translated)
+    translated["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    Draft202012Validator.check_schema(translated)
+    return translated
+
+
 def schema(tool):
     if tool.server_name == "excel" and tool.backend_name == "read_data_from_excel":
         return EXCEL
@@ -52,7 +90,12 @@ def schema(tool):
 
 
 def failure(message):
-    return dict(resultType="complete", isError=True, result=message, resultSchema=TEXT)
+    return {
+        "resultType": "complete",
+        "isError": True,
+        "result": message,
+        "resultSchema": TEXT,
+    }
 
 
 def complete(tool, raw, *, constants=False):
@@ -88,38 +131,51 @@ def complete(tool, raw, *, constants=False):
         )
     Draft202012Validator(shape).validate(value)
     runtime = (EMPTY if isinstance(value, str) else SHEET) if shape == EXCEL else shape
-    if constants and runtime is SHEET and len(value["cells"]) >= 3:
-        if Draft202012Validator(PLAIN_SHEET).is_valid(value):
-            runtime = PLAIN_SHEET
-    return dict(resultType="complete", result=value, resultSchema=runtime)
+    if (
+        constants
+        and runtime is SHEET
+        and len(value["cells"]) >= 3
+        and Draft202012Validator(PLAIN_SHEET).is_valid(value)
+    ):
+        runtime = PLAIN_SHEET
+    return {"resultType": "complete", "result": value, "resultSchema": runtime}
 
 
 async def dispatch(gateway, request, version):
-    rpc = dict(jsonrpc="2.0", id=request.get("id"))
+    rpc = {"jsonrpc": "2.0", "id": request.get("id")}
 
     def error(code, message):
-        return dict(rpc, error=dict(code=code, message=message))
+        return {**rpc, "error": {"code": code, "message": message}}
 
     params = request.get("params", {})
     if version != REV or params.get("_meta", {}).get(KEY) != REV:
         return error(-32602, "Expected isolated SEP-3676 revision")
     method = request.get("method")
     if method == "server/discover":
-        result = dict(
-            resultType="complete", supportedVersions=[REV], capabilities={"tools": {}}
-        )
+        result = {
+            "resultType": "complete",
+            "supportedVersions": [REV],
+            "capabilities": {"tools": {}},
+        }
     elif method == "tools/list":
-        tools = [
-            dict(t, outputSchema=schema(gateway.registry.get(t["name"])))
-            for t in gateway.registry.list_tools()
-        ]
-        result = dict(resultType="complete", cacheScope="private", ttlMs=0, tools=tools)
+        tools = []
+        for t in gateway.registry.list_tools():
+            tool = gateway.registry.get(t["name"])
+            tools.append(
+                dict(t, inputSchema=input_schema(tool), outputSchema=schema(tool))
+            )
+        result = {
+            "resultType": "complete",
+            "cacheScope": "private",
+            "ttlMs": 0,
+            "tools": tools,
+        }
     elif method == "tools/call":
         tool = gateway.registry.get(params.get("name"))
         if not tool:
             return error(-32602, "Unknown tool")
         args = params.get("arguments", {})
-        if not Draft202012Validator(tool.input_schema).is_valid(args):
+        if not Draft202012Validator(input_schema(tool)).is_valid(args):
             result = failure("Tool arguments rejected")
         else:
             response = await gateway.core.handle_json_rpc(request)
@@ -131,7 +187,7 @@ async def dispatch(gateway, request, version):
                     response["result"],
                     constants=getattr(gateway, "constants", False),
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - never forward raw backend exceptions
                 return error(-32603, "Invalid backend result")
     else:
         return error(-32601, "Unknown method")
