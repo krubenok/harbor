@@ -1,0 +1,10 @@
+10 pairs 24.0 minimum
+[('Dragon Palace', 'Boba World'), ('Dragon Palace', 'Tea Station'), ('Golden Wok', 'Tea Station'), ('Place 31', 'Boba World'), ('Place 31', 'Tea Station'), ('Place 47', 'Boba World'), ('Place 47', 'Tea Station'), ('Place 54', 'Tea Station')]
+ptc_yelp_uber_food_boba_route_0-0-legacy ('Golden Wok', 'Tea Station') 24 24.0
+ptc_yelp_uber_food_boba_route_0-0-typed ('Golden Wok', 'Tea Station') 24 24.0
+ptc_yelp_uber_food_boba_route_0-1-legacy ('Place 31', 'Tea Station') 30.44 24.0
+ptc_yelp_uber_food_boba_route_0-1-typed ('Place 31', 'Tea Station') 30.44 24.0
+ptc_yelp_uber_food_boba_route_0-2-legacy ('Place 54', 'Tea Station') 24.0 24.0
+ptc_yelp_uber_food_boba_route_0-2-typed ('Golden Wok', 'Tea Station') 24.0 24.0
+ptc_yelp_uber_food_boba_route_0-3-legacy ('Place 47', 'Boba World') 24.0 24.0
+ptc_yelp_uber_food_boba_route_0-3-typed ('Place 47', 'Boba World') 24.0 24.0

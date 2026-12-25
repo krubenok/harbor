@@ -1,0 +1,6 @@
+suite,commit,split,id,APIs,role
+PTC-Bench,fa4462e5ad1ea3cde2011aaf6396de5d76da4489,main,ptc_multi_group_dinner_0,YelpAPI+GoogleMapsAPI+UberAPI,primary
+PTC-Bench,fa4462e5ad1ea3cde2011aaf6396de5d76da4489,main,ptc_yelp_uber_food_boba_route_0,YelpAPI+UberAPI,primary
+PTC-Bench,fa4462e5ad1ea3cde2011aaf6396de5d76da4489,main,ptc_code_2,UberAPI+PersonalCalendarAPI+VenmoAPI,primary
+PTC-Bench,fa4462e5ad1ea3cde2011aaf6396de5d76da4489,main,ptc_chain_1,PersonalCalendarAPI+YelpAPI+DoorDashAPI+VenmoAPI,primary
+PTC-Bench,fa4462e5ad1ea3cde2011aaf6396de5d76da4489,main,ptc_combined_4,PersonalCalendarAPI+YelpAPI+UberAPI+VenmoAPI+SpotifyAPI+DoorDashAPI,primary
