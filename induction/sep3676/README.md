@@ -10,7 +10,7 @@ Use Node 24, Python 3.12, uv, pnpm 10.26.1 and an unused loopback port 8765. Sta
 git clone https://github.com/induction-ai/Toolathlon.git toolathlon
 git -C toolathlon checkout 0bddb3d93ff48c2d5c436e480f5a8441267ef004
 git clone https://github.com/krubenok/typescript-sdk.git sdk
-git -C sdk checkout 93ace8ed075c2197ab050d5bc296ce1e462eecf5
+git -C sdk checkout 075254727501c52b6c31f8e5164483582fccb1ab
 (cd sdk && pnpm install --frozen-lockfile)
 opencode/script/sep3676/prepare.sh "$PWD/sdk"
 uv venv --python 3.12 .venv
@@ -22,6 +22,21 @@ npm ci --prefix fixtures
 ```
 
 The smoke test creates a disposable copy of the workbook and memory graph. It expects 41 remote tools, 15 graph entities and four cells. It checks chained memory calls, lists files, writes a value from Memory into the copied workbook and reads it back. It checks argument errors, unknown tools and rejection of a nonexperimental version. No inference credentials are needed. The smoke registry omits Harbor auxiliary tools.
+
+## Typed Code Mode calls
+
+The typed adapter prepares validators on discovery and reuses them while the advertised schema stays unchanged. Each discovery schema has an isolated cache for its most recent runtime schema. An ordinary Code Mode call returns the native value. A direct call still has a text view. Search renders compact return types and documents the optional second argument on dynamic and union results.
+
+To keep a runtime schema alongside the original result across REPL cells, pass the host-only option on the call that produces the value.
+
+```js
+const saved = await tools.gw["excel-read_data_from_excel"](
+  { filepath, sheet_name, end_cell: "B2" },
+  { withSchema: true },
+)
+```
+
+A later cell can inspect `saved.resultSchema` or pass `saved.result` to another tool. The schema describes the original response. It does not track subsequent edits, and the client never forwards this option to the server. No prompt changes or optional rendering flags are required. Run `node --test opencode/script/sep3676/typed-result.test.mjs` after preparing the SDK bundle.
 
 ## Integration boundary
 
