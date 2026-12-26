@@ -15,12 +15,20 @@ def trace(db, r, sid, tokens):
         """select json_extract(model,'$.providerID')||'/'||json_extract(model,'$.id'),idle_outcome,round((time_idle-time_created)/1000.0,1) from session_v2 where id=?""",
         (sid,),
     ).fetchone()
-    assert model == r["model"] and status == "succeeded"
+    assert model == r["model"]
+    timed_out = r.get("cutoff") == "wall_timeout"
+    if timed_out:
+        assert status is None and sec is None
+        sec = 900.0
+    else:
+        assert status == "succeeded"
     a = db.execute(
         """select json_extract(data,'$.model.providerID')||'/'||json_extract(data,'$.model.id'),json_extract(data,'$.tokens') from session_message where type='assistant' and session_id=?""",
         (sid,),
     ).fetchall()
     assert {m for m, v in a} == {model}
+    if timed_out:
+        a = [(m, v) for m, v in a if v is not None]
     assert sorted(json.dumps(json.loads(v), sort_keys=True) for m, v in a) == sorted(
         json.dumps(t, sort_keys=True) for t in tokens
     ), sid
@@ -74,19 +82,34 @@ for file in sorted(Path("expanded/runs").glob("*.json")):
     r = json.loads(file.read_text())
     sid = r.pop("session")
     r.pop("detail")
-    events = [
-        json.loads(line)
-        for line in file.with_suffix(".log").read_bytes().splitlines()
-        if line.startswith(b"{")
-    ]
-    steps = [e["part"] for e in events if e["type"] == "step_finish"]
-    assert steps[-1]["reason"] == "stop" and len(steps) == r["steps"]
-    assert not any(e["type"] == "error" for e in events)
-    emitted = [e["part"]["tool"] for e in events if e["type"] == "tool_use"]
-    assert emitted == ["execute"] * r["cells"]
-    tokens = [step["tokens"] for step in steps]
-    assert sum(t["output"] for t in tokens) == r["output"]
-    assert {e["sessionID"] for e in events if "sessionID" in e} == {sid}
+    if r.get("cutoff") in {"wall_timeout", "post_stop_timeout"}:
+        assert not file.with_suffix(".log").exists()
+        assert not r["passed"] or r["cutoff"] == "post_stop_timeout"
+        tokens = [
+            json.loads(t)
+            for (t,) in db.execute(
+                """select json_extract(data,'$.tokens') from session_message
+                   where session_id=? and type='assistant'""",
+                (sid,),
+            )
+            if t is not None
+        ]
+        assert len(tokens) == r["steps"]
+        assert sum(t["output"] for t in tokens) == r["output"]
+    else:
+        events = [
+            json.loads(line)
+            for line in file.with_suffix(".log").read_bytes().splitlines()
+            if line.startswith(b"{")
+        ]
+        steps = [e["part"] for e in events if e["type"] == "step_finish"]
+        assert steps[-1]["reason"] == "stop" and len(steps) == r["steps"]
+        assert not any(e["type"] == "error" for e in events)
+        emitted = [e["part"]["tool"] for e in events if e["type"] == "tool_use"]
+        assert emitted == ["execute"] * r["cells"]
+        tokens = [step["tokens"] for step in steps]
+        assert sum(t["output"] for t in tokens) == r["output"]
+        assert {e["sessionID"] for e in events if "sessionID" in e} == {sid}
     r.update(
         reuse=bool(r["cells"]),
         cache_read=sum(x["cache"]["read"] for x in tokens),
@@ -107,6 +130,9 @@ for file in sorted(Path("expanded/runs").glob("*.json")):
         ).fetchone()[0]
     )
     rows.append(r)
+if any("cutoff" in r for r in rows):
+    for r in rows:
+        r.setdefault("cutoff", "")
 with Path("expanded/replay.csv").open("w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
     w.writeheader()

@@ -23,17 +23,25 @@ MODELS = (6, 7)
 ARMS = ("legacy", "typed")
 
 
-def plan(label):
+def selection(label):
+    name = {
+        "pilot": "../ptc/selection.csv",
+        "cue": "../ptc/selection.csv",
+        "transfer": "transfer-tasks.csv",
+        "fresh": "fresh-tasks.csv",
+    }.get(label, "../sdk-ptc/holdout-tasks.csv")
+    return (Path(__file__).parent / name).read_text()
+
+
+def plan(label, *, offline=False):
     seed, views = STUDIES[label]
     directories = {v: Path(f"op-{label}-{v}") for v in views}
-    selections = {
-        (d / "expanded/selection.csv").read_text() for d in directories.values()
-    }
-    assert len(selections) == 1
+    manifest = selection(label)
+    if not offline:
+        for d in directories.values():
+            assert (d / "expanded/selection.csv").read_text() == manifest
     tasks = [
-        x["id"]
-        for x in csv.DictReader(selections.pop().splitlines())
-        if x["split"] == "main"
+        x["id"] for x in csv.DictReader(manifest.splitlines()) if x["split"] == "main"
     ]
     assert tasks and len(tasks) == len(set(tasks))
     rng = random.Random(seed)
@@ -51,6 +59,12 @@ def plan(label):
 
 def run(block):
     for _, task, model, _, view, arm, directory in block:
+        base = directory / "expanded/runs" / f"{task}-{model}-{arm}"
+        if not base.with_suffix(".json").exists() and any(
+            base.parent.glob(base.name + ".*")
+        ):
+            print("Review incomplete run before resuming", base, flush=True)
+            return False
         print("start", task, model, view, arm, flush=True)
         result = subprocess.run(
             [sys.executable, "-Bu", "expanded/trial.py", task, str(model), arm],
@@ -82,6 +96,14 @@ if __name__ == "__main__":
         for job in jobs:
             print(*job)
     else:
+        source = Path("opencode/packages/core/src/codemode/instructions.ts").read_text()
+        # Older checkouts use the same switch for the first instruction.
+        cue = (
+            "next: r.next"
+            if args.label in ("paging", "fresh")
+            else "show only signatures"
+        )
+        assert cue in source, "Select the OpenCode revision for this experiment"
         with ThreadPoolExecutor(args.workers) as pool:
             results = list(
                 pool.map(

@@ -67,7 +67,49 @@ def trace(sid, catalog):
     return invocations, invalid, completed, interrupted
 
 
-def verify(row):
+def background_repeats(sid, extra, completed, values):
+    """Count gateway records with no separate foreground call entry.
+
+    A background receipt has a jobID but no toolCalls. Only accept repeats of
+    independently matched arguments with identical responses and a completed
+    job that names the same tool. Keep them separate from matched calls.
+    """
+    if not extra:
+        return Counter()
+    notices = {
+        meta["jobID"]
+        for (raw,) in database.execute(
+            "select data from session_message where session_id=? and type='synthetic'",
+            (sid,),
+        )
+        if (meta := json.loads(raw).get("metadata", {})).get("source") == "codemode"
+        and meta.get("state") == "completed"
+    }
+    scripts = {}
+    for (raw,) in database.execute(
+        "select data from session_part where session_id=? and type='tool'", (sid,)
+    ):
+        state = json.loads(raw)["state"]
+        meta = state.get("metadata", {})
+        job = meta.get("jobID")
+        if job in notices and not meta.get("toolCalls"):
+            scripts[job] = state["input"]["code"]
+    replies = {}
+    for name, args, result in values:
+        key = invocation(name, args)
+        if key in extra:
+            encoded = json.dumps(result, sort_keys=True)
+            assert replies.setdefault(key, encoded) == encoded
+    repeated = Counter()
+    for key, n in extra.items():
+        name, _ = key
+        assert key in replies
+        assert n <= completed[key] * sum(name in code for code in scripts.values())
+        repeated[name] += n
+    return repeated
+
+
+def verify(row, *, check_background=False):
     task, model, arm = (row[k] for k in ("task", "model", "arm"))
     base = runs / f"{task}-{models.index(model)}-{arm}"
     data = json.loads(base.with_suffix(".json").read_text())
@@ -108,11 +150,12 @@ def verify(row):
     # Match actual arguments too. A completed Code Mode promise must have a
     # successful wire value. A sibling interrupted by a failed cell can have
     # reached the server or have stopped before its request was dispatched.
-    successes = Counter(
-        invocation(name, args)
-        for name, args, _ in (json.loads(line) for line in raw[1:])
-    )
-    assert completed <= successes <= completed + interrupted
+    values = [json.loads(line) for line in raw[1:]]
+    successes = Counter(invocation(name, args) for name, args, _ in values)
+    assert completed <= successes
+    extra = successes - (completed + interrupted)
+    assert not extra or (check_background and not interrupted and not data["errors"])
+    repeated = background_repeats(data["session"], extra, completed, values)
     assert Counter(
         name for (name, _), n in successes.items() for _ in range(n)
     ) == Counter(name for name, err, _ in calls if not err)
@@ -123,6 +166,9 @@ def verify(row):
     for (name, status), n in invocations.items():
         assert status in {"completed", "error", "interrupted"}
         per_tool[name] += n
+    # Reconcile the foreground ledger only after accounting for every wire call.
+    assert repeated <= names
+    names.subtract(repeated)
     assert names <= per_tool
     blocked, unmatched = Counter(), Counter()
     for name, attempts in per_tool.items():
@@ -138,6 +184,7 @@ def verify(row):
         **row,
         "catalog_entries": len(catalog),
         "blocked_arguments": blocked.total(),
+        **({"background_repeats": repeated.total()} if check_background else {}),
         "list_response_bytes": sum(t["bytes"] for t in listings),
         "call_response_bytes": sum(v[2] for v in calls),
         "interrupted_promises": interrupted.total(),
@@ -151,6 +198,7 @@ def main():
     with (root / "selection.csv").open(newline="") as source:
         tasks = [r["id"] for r in csv.DictReader(source) if r["split"] == "main"]
     assert sys.argv[1] in ("pilot", "all", "typed")
+    assert sys.argv[2:] in ([], ["--background-repeats"])
     cohort = models if sys.argv[1] == "all" else models[6:]
     arms = ("typed",) if sys.argv[1] == "typed" else ("legacy", "typed")
     expected = {(t, m, a) for t in tasks for m in cohort for a in arms}
@@ -160,7 +208,7 @@ def main():
     verified = []
     for row in rows:
         try:
-            verified.append(verify(row))
+            verified.append(verify(row, check_background=bool(sys.argv[2:])))
         except AssertionError as error:
             raise AssertionError(
                 (row["task"], row["model"], row["arm"], error.args)
