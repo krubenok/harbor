@@ -34,3 +34,16 @@ The primary price calculation uses measured cache reads and writes, visible outp
 We added this comparison after planning the discovery experiment. It keeps the draft, short cue and SDK fixed across 36 more matched pairs on the same 18 multi-API tasks. Randomize the order of fresh control and treatment sessions within each pair with seed 18380. The [existing renderer](https://github.com/krubenok/opencode/blob/cf8e1562f6682ad4629078645b720a263bf94203/packages/core/src/codemode/typed-rows.ts) may show a validated, unchanged array of records as columns and rows when the program explicitly emits it and the conversion saves space. Only the treatment enables it. The program always retains the original array.
 
 Count all assigned sessions, including ones where the display never changes. Count actual displays separately. Do not pool these sessions with the discovery comparisons or select tasks based on which ones triggered the renderer.
+
+## Follow-up with pagination
+
+We added this test after examining the [multi-API result](confirm.md). The draft cue reduced spend but also reduced passes. The original example kept only the signatures and dropped `next`. In cells containing search, the draft showed a JSON `next` key in 39 of 60 with the original instructions and 1 of 65 with the cue. Some failures involved missing tools or ambiguity between tools. These observations suggested a second instruction.
+
+> Use typed MCP values directly. For `r = await search(...)`, show `({signatures: r.items.map(t => t.signature), next: r.next})`. Follow `next` for missing tools. Read descriptions when signatures are ambiguous. Check a small sample before filtering or acting.
+
+Run the four conditions again, replacing `guide` with `pages`. Keep both released and draft controls, with a new session for every condition. Use the same models, analysis and decision rule. Check whether cells still display a cursor when an unfiltered search has more tools available. There is no requirement to print a cursor that the program already follows.
+
+- **Regression panel** uses the same 18 multi-API tasks. Seed 22056 governs session order. These tasks informed the revision.
+- **New tasks** use [11 single-API tasks](fresh-tasks.csv) from the six services with unused tasks. The selection excludes the original 16, then samples up to two per service with seed 22056. Seed 25732 governs session order.
+
+Report both panels separately. Combine them only for the overall comparison of this revision against its own simultaneous controls. Do not use the two experiments as a paired comparison of instructions. They ran at different times and the single-API panels cover different tasks.

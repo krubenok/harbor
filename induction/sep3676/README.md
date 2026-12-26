@@ -1,5 +1,7 @@
 # SEP-3676 · OpenCode and Toolathlon
 
+For measured inference cost and task success in OpenCode, see the [paired PTC-Bench experiments](optimization/README.md).
+
 The first check exercises the existing sales-accounting fixture and three real MCP servers. It runs the OpenCode adapter under Bun using the public SDK, without a model or the Harbor job runner. This smoke test checks integration only. See the [paired SDK comparison](sdk-ptc/README.md) for live PTC-Bench runs.
 
 ## Reproduce the check

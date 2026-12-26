@@ -52,6 +52,17 @@ Search-only cells invoke search without other tools. Use .signature counts these
 | legacy | both    | 50964         | 3608              | 1/1            | 0           | 75218          | 2           | 7           | 0              |
 | typed  | both    | 50668         | 189               | 1/1            | 1           | 81825          | 7           | 6           | 12             |
 
+## Pagination
+
+A search cell can make several calls. We count cells printing a JSON `next` key, cells printing `next` with an offset, and cells where the latter was visible among those with an unfiltered gateway search and more tools available. The last two columns count cells using a positive offset and cells whose code mentions `.description`. Models can use a cursor without printing it.
+
+| SDK    | Catalog | Search cells | Next key | Cursor | Visible when more | Used offset | Description |
+| ------ | ------- | ------------ | -------- | ------ | ----------------- | ----------- | ----------- |
+| legacy | guide   | 18           | 1        | 1      | 0/6               | 2           | 0           |
+| typed  | guide   | 22           | 0        | 0      | 0/7               | 1           | 0           |
+| legacy | both    | 1            | 0        | 0      | —                 | 0           | 0           |
+| typed  | both    | 2            | 1        | 0      | —                 | 0           | 0           |
+
 ## Estimated cost breakdown
 
 Fresh input includes cache writes. Generated includes reasoning. Auxiliary usage is the difference between OpenCode session totals and the assistant steps. The final column includes that difference.

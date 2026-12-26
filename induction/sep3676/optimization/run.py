@@ -16,6 +16,8 @@ STUDIES = {
     "confirm": (11028, ("search", "guide")),
     "transfer": (14704, ("search", "guide")),
     "display": (18380, ("guide", "rows")),
+    "paging": (22056, ("search", "pages")),
+    "fresh": (25732, ("search", "pages")),
 }
 MODELS = (6, 7)
 ARMS = ("legacy", "typed")
@@ -55,7 +57,7 @@ def run(block):
             env={
                 **os.environ,
                 "SEP3676_VIEW": "stubs" if view in ("stubs", "both") else "search",
-                "SEP3676_CUE": str(int(view in ("guide", "both", "rows"))),
+                "SEP3676_CUE": str(int(view in ("guide", "both", "rows", "pages"))),
                 "SEP3676_ROWS": str(int(view == "rows")),
             },
             cwd=directory,

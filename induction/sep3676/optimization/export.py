@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -96,33 +97,58 @@ def inspect(db, sid, row, names, view):
         "select 1 from session_v2 where parent_id=? limit 1", (sid,)
     ).fetchone()
     searches = chars = mixed = only = signature = 0
+    next_key = visible = more = shown = offsets = descriptions = 0
     for (data,) in db.execute(
         "select data from session_part where type='tool' and session_id=?", (sid,)
     ):
         state = json.loads(data)["state"]
-        tools = [
-            item["tool"] for item in state.get("metadata", {}).get("toolCalls", [])
-        ]
+        calls = state.get("metadata", {}).get("toolCalls", [])
+        tools = [item["tool"] for item in calls]
         searches += tools.count("search")
-        if "search" in tools:
-            if set(tools) == {"search"}:
-                only += 1
-                # This counts observed reads of the signature property in JavaScript,
-                # not necessarily successful calls or exclusive use of that field.
-                signature += int(".signature" in state.get("input", {}).get("code", ""))
-                chars += sum(
-                    len(c["text"])
-                    for c in state.get("content", [])
-                    if c["type"] == "text"
-                )
-            else:
-                mixed += 1
+        if "search" not in tools:
+            continue
+        code = state.get("input", {}).get("code", "")
+        text = "".join(
+            c["text"] for c in state.get("content", []) if c["type"] == "text"
+        )
+        inputs = [
+            item.get("input", {})
+            for item in calls
+            if item["tool"] == "search" and item["status"] == "completed"
+        ]
+        # Only infer that results remain when the query covers the known namespace.
+        # Count printed JSON keys, not whether the model actually used a cursor.
+        another = any(
+            i.get("namespace") in ("gw", "tools.gw")
+            and not i.get("query", "").strip()
+            and i.get("offset", 0) + i.get("limit", 10) < len(names)
+            for i in inputs
+        )
+        cursor = bool(re.search(r'"next"\s*:\s*\{\s*"offset"\s*:', text))
+        more += int(another)
+        shown += int(another and cursor)
+        visible += int(cursor)
+        next_key += int('"next"' in text)
+        offsets += int(any(i.get("offset", 0) > 0 for i in inputs))
+        descriptions += int(".description" in code)
+        if set(tools) == {"search"}:
+            only += 1
+            signature += int(".signature" in code)
+            chars += len(text)
+        else:
+            mixed += 1
     row.update(
         search_calls=searches,
         search_only_chars=chars,
         search_only_cells=only,
         signature_cells=signature,
         mixed_cells=mixed,
+        next_key_cells=next_key,
+        next_offset_cells=visible,
+        more_available_cells=more,
+        more_visible_cells=shown,
+        offset_used_cells=offsets,
+        description_cells=descriptions,
     )
     return catalog
 

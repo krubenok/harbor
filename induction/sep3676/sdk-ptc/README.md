@@ -2,6 +2,8 @@
 
 [Findings](report.md) · [Five-task panel](panel.md) · [Held-out tasks](holdout.md) · [All tasks on Haiku and Terra](all-tasks.md) · [Conformance checks](conformance.csv) · [Proposal](https://github.com/krubenok/modelcontextprotocol/blob/ebe4380dec4d26226627a25a6666dd9fc0134c7a/seps/3676-unified-typed-tool-results.md)
 
+The [follow-up experiments](../optimization/README.md) compare short discovery guidance, up-front signatures and schema-aware row display at estimated direct API prices. The results below use the original instructions.
+
 Both arms use the same [SDK commit](https://github.com/krubenok/typescript-sdk/commit/2570b9600a2f377e7e260099c21515905355fba8), [OpenCode build](https://github.com/krubenok/opencode/commit/2cfe2e50f99b2249684c04091a1b37a0f69250ec), full persistent Code Mode and GitHub Copilot. Both expose native structured values to programs. The experiment compares two ways to carry and consume those values.
 
 | Component          | Released control                                    | Proposal                                                                       |

@@ -45,6 +45,23 @@ def load(paths):
                     )
                 ]
                 assert min(aux) >= 0
+                search_cells = int(r["search_only_cells"]) + int(r["mixed_cells"])
+                assert 0 <= search_cells <= min(int(r["cells"]), int(r["search_calls"]))
+                assert (
+                    0
+                    <= int(r["more_visible_cells"])
+                    <= int(r["more_available_cells"])
+                    <= search_cells
+                )
+                assert (
+                    int(r["more_visible_cells"])
+                    <= int(r["next_offset_cells"])
+                    <= int(r["next_key_cells"])
+                    <= search_cells
+                )
+                assert 0 <= int(r["offset_used_cells"]) <= search_cells
+                assert 0 <= int(r["description_cells"]) <= search_cells
+                assert 0 <= int(r["signature_cells"]) <= int(r["search_only_cells"])
                 key = (r["task"], model)
                 assert (arm, view) not in groups[key], (
                     "Duplicate session or overlapping task sets"
@@ -70,6 +87,12 @@ def load(paths):
                             "catalog_entries",
                             "execute_text_chars",
                             "mixed_cells",
+                            "next_key_cells",
+                            "next_offset_cells",
+                            "more_available_cells",
+                            "more_visible_cells",
+                            "offset_used_cells",
+                            "description_cells",
                         )
                     },
                     "pass": int(r["passed"] == "True"),
@@ -88,7 +111,9 @@ def load(paths):
                     "row_displays": int(r.get("row_displays", 0)),
                 }
     assert groups and len(catalog) == 2
-    views = [v for v in ("search", "guide", "stubs", "both", "rows") if v in catalog]
+    views = [
+        v for v in ("search", "guide", "stubs", "both", "rows", "pages") if v in catalog
+    ]
     assert len(views) == 2
     arms = ("typed",) if "rows" in views else tuple(PROTOCOLS)
     for task, _ in groups:
@@ -332,12 +357,26 @@ def main(paths):
         "Search-only cells invoke search without other tools. Use .signature counts these cells whose code contains that property access. Mixed cells also call other tools. Character counts describe displays and are excluded from price calculations.\n"
     )
     operations = []
+    pages = []
     prices = []
     for key in (original, draft, matched, candidate):
         if key not in conditions:
             continue
         t = totals([block[key] for block in groups.values()])
         assert t["observed"] == t["input_cost"] + t["read_cost"] + t["output_cost"]
+        pages.append(
+            [
+                *key,
+                t["search_only_cells"] + t["mixed_cells"],
+                t["next_key_cells"],
+                t["next_offset_cells"],
+                f"{t['more_visible_cells']}/{t['more_available_cells']}"
+                if t["more_available_cells"]
+                else "—",
+                t["offset_used_cells"],
+                t["description_cells"],
+            ]
+        )
         prices.append(
             [
                 *key,
@@ -377,6 +416,26 @@ def main(paths):
             "Invalid inputs",
         ],
         operations,
+    )
+    print("## Pagination\n")
+    print(
+        "A search cell can make several calls. We count cells printing a JSON `next` key, "
+        "cells printing `next` with an offset, and cells where the latter was visible among those "
+        "with an unfiltered gateway search and more tools available. The last two columns count cells using "
+        "a positive offset and cells whose code mentions `.description`. Models can use a cursor without printing it.\n"
+    )
+    table(
+        [
+            "SDK",
+            "Catalog",
+            "Search cells",
+            "Next key",
+            "Cursor",
+            "Visible when more",
+            "Used offset",
+            "Description",
+        ],
+        pages,
     )
     print("## Estimated cost breakdown\n")
     print(
