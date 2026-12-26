@@ -18,6 +18,7 @@ STUDIES = {
     "display": (18380, ("guide", "rows")),
     "paging": (22056, ("search", "pages")),
     "fresh": (25732, ("search", "pages")),
+    "complete": (29408, ("search",)),
 }
 MODELS = (6, 7)
 ARMS = ("legacy", "typed")
@@ -29,6 +30,7 @@ def selection(label):
         "cue": "../ptc/selection.csv",
         "transfer": "transfer-tasks.csv",
         "fresh": "fresh-tasks.csv",
+        "complete": "complete-tasks.csv",
     }.get(label, "../sdk-ptc/holdout-tasks.csv")
     return (Path(__file__).parent / name).read_text()
 
@@ -100,7 +102,7 @@ if __name__ == "__main__":
         # Older checkouts use the same switch for the first instruction.
         cue = (
             "next: r.next"
-            if args.label in ("paging", "fresh")
+            if args.label in ("paging", "fresh", "complete")
             else "show only signatures"
         )
         assert cue in source, "Select the OpenCode revision for this experiment"

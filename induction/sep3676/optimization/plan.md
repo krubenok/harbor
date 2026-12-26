@@ -47,3 +47,13 @@ Run the four conditions again, replacing `guide` with `pages`. Keep both release
 - **New tasks** use [11 single-API tasks](fresh-tasks.csv) from the six services with unused tasks. The selection excludes the original 16, then samples up to two per service with seed 22056. Seed 25732 governs session order.
 
 Report both panels separately. Combine them only for the overall comparison of this revision against its own simultaneous controls. Do not use the two experiments as a paired comparison of instructions. They ran at different times and the single-API panels cover different tasks.
+
+## Default behavior on the entire main split
+
+After trying both instructions on the multi-API tasks, we decided to complete the comparison without any extra instruction. This analysis is exploratory. It uses the **first** pair of original-prompt sessions on each task and model, whether the grade changed or stayed the same. Keep only `legacy search` and `typed search`. Do not pool treatments or count a repeated control as a new task.
+
+- Use the original five pilot tasks, 18 from `confirm`, 16 from `transfer` and 11 from `fresh`. Together they cover all 23 multi-API tasks and 27 single-API tasks.
+- [Select the remaining tasks](remaining.py) by subtracting those 50 IDs from the upstream main split. Run all [50 remaining single-API tasks](complete-tasks.csv) in source order. Use separate full Code Mode sessions on both SDK revisions and both models. Seed 29408 balances which revision goes first. This adds 200 sessions, for 400 in this comparison.
+- Report all 100 tasks, each model, the two API-count groups, and the 50 new tasks on their own. Use the same price estimates, grade counts and task-level intervals as above. Include failures and interrupted sessions. Check sensitivity to removing whole tasks with trace exceptions and to replacing the 18 original `confirm` pairs per model with their `paging` repeats.
+
+The remaining 50 tasks cover five services. They check previously unused task IDs. None is a long multi-service chain. The runs span several experimental rounds. No new prompt, tool, or SDK changes enter this comparison.
