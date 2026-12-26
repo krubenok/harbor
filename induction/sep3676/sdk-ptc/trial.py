@@ -46,6 +46,10 @@ async def trial(b, model, arm, base):
             OPENCODE_SEP3676_PORT=str(port),
             OPENCODE_CONFIG_CONTENT=json.dumps(cfg),
         )
+        if os.environ.get("SEP3676_VIEW") == "stubs":
+            env["OPENCODE_SEP3676_STUBS"] = "gw"
+        if os.environ.get("SEP3676_CUE") == "1":
+            env["OPENCODE_SEP3676_GUIDANCE"] = "types"
         prompt = (
             b.prompt
             + "\nUse the gw tools. Keep intermediate MCP results in persistent Code Mode variables. Pass values directly to later calls and return only what you need to decide next. Read again when the source may have changed."

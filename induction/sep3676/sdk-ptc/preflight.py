@@ -18,7 +18,8 @@ async def main():
             name = next(
                 name
                 for name, tool in benchmark.tools.items()
-                if "-get_" in name and not tool["inputSchema"].get("required")
+                if ("-get_" in name or "-list_" in name)
+                and not tool["inputSchema"].get("required")
             )
             async with gateway(benchmark, arm, Path("expanded/check-" + arm)) as (
                 port,
