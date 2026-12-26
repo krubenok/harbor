@@ -4,10 +4,12 @@ import csv
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
 from rates import HAIKU, TERRA, charge, check_snapshot, price, PRICES
+from records import LISTS, describe_items
 from run import plan
 
 FIELDS = """task model arm protocol passed score calls errors cells steps input input_uncached
@@ -32,6 +34,11 @@ def inspect(db, sid, row, names, view):
         (sid,),
     ).fetchone()
     blocks = json.loads(catalog)["blocks"]
+    row["empty_catalog"] = int(not blocks)
+    if not blocks:
+        # Discovery succeeded on the wire but Code Mode never exposed the tools.
+        assert int(row["calls"]) == int(row["cells"]) == 0
+        assert int(row["steps"]) == 1 and row["passed"] == "False" and names
     stubs = [b for b in blocks if b["_tag"] == "tool" and b["path"][0] == "gw"]
     assert {b["path"][-1] for b in stubs} == (
         names if view in ("stubs", "both") else set()
@@ -55,6 +62,9 @@ def inspect(db, sid, row, names, view):
         (sid,),
     ):
         step = json.loads(data)
+        if not step.get("tokens"):
+            assert row["timeout"] and not step.get("finish") and not step.get("cost")
+            continue
         t = step["tokens"]
         context = t["input"] + t["cache"]["read"] + t["cache"]["write"]
         contexts.append(context)
@@ -153,6 +163,132 @@ def inspect(db, sid, row, names, view):
     return catalog
 
 
+def display(db, sid, run, count):
+    cells = []
+    if count:
+        for (raw,) in db.execute(
+            "select data from session_part where type='tool' and session_id=?", (sid,)
+        ):
+            state = json.loads(raw)["state"]
+            text = "".join(
+                c["text"] for c in state.get("content", []) if c["type"] == "text"
+            )
+            if text.startswith("Display only: {columns,rows}"):
+                cells.append(
+                    {
+                        "text": text,
+                        "calls": [
+                            t
+                            for t in state["metadata"]["toolCalls"]
+                            if t["status"] == "completed"
+                            and t["tool"].startswith("gw.")
+                        ],
+                    }
+                )
+    assert len(cells) == count
+    if not cells:
+        return dict(
+            row_displays=0,
+            table_arrays=0,
+            table_records=0,
+            ordinary_bytes=0,
+            compact_bytes=0,
+        )
+    check = subprocess.run(
+        [
+            "bun",
+            str(Path(__file__).with_name("rows.mjs")),
+            str(run.with_suffix(".private")),
+        ],
+        input=json.dumps(cells),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    info = json.loads(check.stdout)
+    assert info["arrays"] >= count and info["records"] >= 3 * info["arrays"]
+    assert 0 < info["compact"] < info["ordinary"]
+    return dict(
+        row_displays=count,
+        table_arrays=info["arrays"],
+        table_records=info["records"],
+        ordinary_bytes=info["ordinary"],
+        compact_bytes=info["compact"],
+    )
+
+
+def signatures(directory):
+    # Reconstruct both versions of search output from the actual server catalog.
+    files = sorted(directory.resolve().glob("expanded/runs/*-6-typed.private"))
+    data = subprocess.run(
+        ["bun", "-", "--signatures", *files],
+        cwd="opencode/packages/core",
+        input=Path(__file__).with_name("discovery.mjs").read_text(),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return {x["task"]: x for x in map(json.loads, data.stdout.splitlines())}
+
+
+def visible(db, sid, expected, other):
+    assert expected.keys() == other.keys()
+    affected = {k for k in expected if expected[k] != other[k]}
+    assert affected
+    shown = set()
+    for (raw,) in db.execute(
+        "select data from session_part where type='tool' and session_id=?", (sid,)
+    ):
+        state = json.loads(raw)["state"]
+        if not any(
+            t["tool"] == "search"
+            for t in state.get("metadata", {}).get("toolCalls", [])
+        ):
+            continue
+        text = "".join(
+            p["text"] for p in state.get("content", []) if p["type"] == "text"
+        )
+        for key in affected:
+            sig = expected[key]
+            if sig in text or json.dumps(sig, ensure_ascii=False)[1:-1] in text:
+                shown.add(key)
+    return len(affected), len(shown)
+
+
+def audit_items(baseline, run, view):
+    """Check the only intended change against the ordinary server on this task."""
+    with baseline.open() as f:
+        base = json.loads(f.readline())["catalog"]
+    with run.with_suffix(".private").open() as f:
+        offered = json.loads(f.readline())["catalog"]
+        if view == "search":
+            assert offered == base
+        else:
+            assert view == "items"
+        changed = describe_items({t["name"]: t for t in base})
+        if view == "items":
+            assert offered == base
+        lists = {
+            f"{service}-{method}": field
+            for service, field, _, methods in LISTS
+            for method in methods
+        }
+        details = {f"{service}-{detail}" for service, _, detail, _ in LISTS}
+        items = sum(
+            len(result[lists[name]])
+            for line in f
+            for name, _, result in [json.loads(line)]
+            if name in lists
+        )
+    attempts = json.loads(run.with_suffix(".calls").read_text())
+    return dict(
+        changed_tools=changed,
+        list_attempts=sum(name in lists for name, _, _ in attempts),
+        detail_attempts=sum(name in details for name, _, _ in attempts),
+        listed_records=items,
+    )
+
+
 def export(label):
     check_snapshot(Path("opencode/packages/core/src/models-dev/snapshot.txt"))
     db = sqlite3.connect(
@@ -160,12 +296,18 @@ def export(label):
     )
     jobs = list(plan(label))
     results = {}
-    for directory in {job[-1] for job in jobs}:
+    directories = {job[-1] for job in jobs}
+    for directory in directories:
         records = read(directory / "expanded/verified.csv")
-        assert len(records) * 2 == len(jobs)
+        assert len(records) * len(directories) == len(jobs)
         for r in records:
             results[directory, r["task"], r["model"], r["arm"]] = r
-    sessions, catalogs, rows = set(), {}, []
+    signatures_by_view = {}
+    if label == "records":
+        signatures_by_view = {
+            view: signatures(Path(f"op-records-{view}")) for view in ("search", "items")
+        }
+    sessions, catalogs, prompts, rows = set(), {}, {}, []
     previous = {}
     for _, task, m, order, view, arm, directory in jobs:
         model = {6: HAIKU, 7: TERRA}[m]
@@ -173,26 +315,62 @@ def export(label):
         assert record["shared_displays"] == record["complexity_steps"] == "0"
         assert view == "rows" or record["row_displays"] == "0"
         row: dict[str, str | int] = {name: record[name] for name in FIELDS}
-        row.update(view=view, position=order + 1)
-        if label == "display":
-            row["row_displays"] = int(record["row_displays"])
+        row.update(
+            view=view,
+            position=order + 1,
+            background_repeats=int(record.get("background_repeats", 0)),
+            timeout=int(record.get("cutoff") == "wall_timeout"),
+            post_stop_timeout=int(record.get("cutoff") == "post_stop_timeout"),
+        )
         run = directory / "expanded/runs" / f"{task}-{m}-{arm}"
         sid = json.loads(run.with_suffix(".json").read_text())["session"]
+        if label == "records":
+            baseline = (
+                Path("op-records-search/expanded/runs") / f"{task}-6-legacy.private"
+            )
+            row.update(audit_items(baseline, run, view))
+            other = "search" if view == "items" else "items"
+            changed, count = visible(
+                db,
+                sid,
+                signatures_by_view[view][task][arm],
+                signatures_by_view[other][task][arm],
+            )
+            assert changed == row["changed_tools"]
+            row["visible_tools"] = count
+            original = signatures_by_view["search"][task][arm]
+            expanded = signatures_by_view["items"][task][arm]
+            row["signature_delta_chars"] = sum(
+                len(expanded[key]) - len(original[key]) for key in original
+            )
+        if label == "display":
+            row.update(display(db, sid, run, int(record["row_displays"])))
         assert sid not in sessions
         sessions.add(sid)
+        # One identical user prompt across every arm, view and model for this task.
+        [(prompt,)] = db.execute(
+            """select json_extract(data,'$.text') from session_message
+               where session_id=? and type='user'""",
+            (sid,),
+        ).fetchall()
+        assert prompt and prompt == prompts.setdefault(task, prompt)
         start, end = db.execute(
             "select time_created, time_idle from session_v2 where id=?", (sid,)
         ).fetchone()
+        if row["timeout"] or row["post_stop_timeout"]:
+            end = int(run.with_suffix(".wire").stat().st_mtime * 1000)
         assert previous.get((task, model), 0) <= start <= end
         previous[task, model] = end
         with run.with_suffix(".private").open() as f:
             names = {t["name"] for t in json.loads(f.readline())["catalog"]}
         assert len(names) == int(row["catalog_entries"])
         catalog = inspect(db, sid, row, names, view)
-        assert catalog == catalogs.setdefault(
-            (task, view in ("both", "stubs")), catalog
-        )
+        if not row["empty_catalog"]:
+            assert catalog == catalogs.setdefault(
+                (task, view in ("both", "stubs")), catalog
+            )
         rows.append(row)
+    assert set(catalogs) == {(r["task"], r["view"] in ("both", "stubs")) for r in rows}
     assert not results and len(rows) == len(jobs)
     db.close()
     return rows

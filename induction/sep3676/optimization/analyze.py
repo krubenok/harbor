@@ -29,13 +29,36 @@ def load(paths):
                     int(r["catalog_entries"]) if view in ("stubs", "both") else 0
                 )
                 assert r["passed"] in ("True", "False")
+                score = float(r["score"])
+                assert 0 <= score <= 1
+                assert (r["passed"] == "True") == (score == 1)
+                displays = int(r.get("row_displays", 0))
+                assert view == "rows" or not displays
+                if displays:
+                    assert (
+                        0
+                        < displays
+                        <= int(r["table_arrays"])
+                        <= int(r["table_records"]) // 3
+                    )
+                    assert 0 < int(r["compact_bytes"]) < int(r["ordinary_bytes"])
+                else:
+                    assert not any(
+                        int(r.get(k, 0))
+                        for k in (
+                            "table_arrays",
+                            "table_records",
+                            "ordinary_bytes",
+                            "compact_bytes",
+                        )
+                    )
                 assert int(r["input"]) == sum(
                     int(r[k]) for k in ("input_uncached", "cache_read", "cache_write")
                 )
                 assert charge(p, r) == int(r["cost_nusd"])
                 assert int(r["session_cost_nusd"]) >= int(r["cost_nusd"])
-                aux = [
-                    int(r["aux_" + k])
+                aux = {
+                    k: int(r["aux_" + k])
                     for k in (
                         "input_uncached",
                         "cache_read",
@@ -43,8 +66,33 @@ def load(paths):
                         "output",
                         "reasoning",
                     )
-                ]
-                assert min(aux) >= 0
+                }
+                assert min(aux.values()) >= 0
+                # The session store can omit the auxiliary model identifier.
+                # Verify that the counters explain the entire recorded remainder
+                # at the observed rate without inferring the source of a request.
+                residual = int(r["session_cost_nusd"]) - int(r["cost_nusd"])
+                assert residual == charge(price(HAIKU, 0), aux), (
+                    "Unrecognized auxiliary rate. Inspect recorded session costs."
+                )
+                assert int(r["empty_catalog"]) in (0, 1)
+                if int(r["empty_catalog"]):
+                    assert (
+                        int(r["calls"]) == int(r["cells"]) == 0
+                        and r["passed"] == "False"
+                        and r["steps"] == "1"
+                    )
+                assert int(r["timeout"]) in (0, 1) and int(r["post_stop_timeout"]) in (
+                    0,
+                    1,
+                )
+                assert int(r["timeout"]) + int(r["post_stop_timeout"]) <= 1
+                assert not int(r["timeout"]) or r["passed"] == "False"
+                assert (
+                    0
+                    <= int(r["background_repeats"])
+                    <= int(r["calls"]) - int(r["errors"])
+                )
                 search_cells = int(r["search_only_cells"]) + int(r["mixed_cells"])
                 assert 0 <= search_cells <= min(int(r["cells"]), int(r["search_calls"]))
                 assert (
@@ -93,14 +141,19 @@ def load(paths):
                             "more_visible_cells",
                             "offset_used_cells",
                             "description_cells",
+                            "timeout",
+                            "post_stop_timeout",
+                            "background_repeats",
+                            "empty_catalog",
                         )
                     },
                     "pass": int(r["passed"] == "True"),
+                    "score": score,
                     "fresh": int(r["input"]) - int(r["cache_read"]),
                     "generated": int(r["output"]) + int(r["reasoning"]),
                     "observed": charge(p, r),
                     "total": int(r["session_cost_nusd"]),
-                    "auxiliary": sum(aux),
+                    "auxiliary": sum(aux.values()),
                     "input_cost": int(r["input_uncached"]) * p.input
                     + int(r["cache_write"]) * p.write,
                     "read_cost": int(r["cache_read"]) * p.read,
@@ -108,13 +161,29 @@ def load(paths):
                     "auto": charge(p, r, "auto"),
                     "uncached": charge(p, r, "uncached"),
                     "zero": int(r["calls"] == "0"),
-                    "row_displays": int(r.get("row_displays", 0)),
+                    **{
+                        k: int(r.get(k, 0))
+                        for k in (
+                            "row_displays",
+                            "table_arrays",
+                            "table_records",
+                            "ordinary_bytes",
+                            "compact_bytes",
+                            "changed_tools",
+                            "visible_tools",
+                            "list_attempts",
+                            "detail_attempts",
+                            "listed_records",
+                        )
+                    },
                 }
-    assert groups and len(catalog) == 2
+    assert groups and (len(catalog) == 2 or catalog == {"search"})
     views = [
-        v for v in ("search", "guide", "stubs", "both", "rows", "pages") if v in catalog
+        v
+        for v in ("search", "guide", "stubs", "both", "rows", "pages", "items")
+        if v in catalog
     ]
-    assert len(views) == 2
+    assert len(views) == len(catalog)
     arms = ("typed",) if "rows" in views else tuple(PROTOCOLS)
     for task, _ in groups:
         for model in MODELS:
@@ -175,6 +244,7 @@ def summary(groups, views):
                     x["search_calls"],
                     x["calls"],
                     x["zero"],
+                    f"{x['score'] / len(subset):.3f}",
                 ]
             )
     table(
@@ -183,19 +253,16 @@ def summary(groups, views):
             "SDK",
             "Catalog",
             "Pass",
+            "Mean score",
             "API USD",
             "USD/pass",
             "Input",
             "Fresh",
-            "Visible",
-            "Reason",
-            "Steps",
-            "Search",
-            "MCP calls",
-            "No MCP",
+            "Generated",
         ],
-        counts,
+        [r[:4] + [r[14]] + r[4:8] + [r[8] + r[9]] for r in counts],
     )
+    return counts
 
 
 def interval(pairs):
@@ -209,19 +276,25 @@ def interval(pairs):
         row[3] += b["pass"]
     rng = random.Random(3676)
     items = [data[k] for k in sorted(data)]
-    cost, grade = [], []
+    cost, grade, per_pass = [], [], []
     for _ in range(10000):
         before, after, left, right = map(
             sum, zip(*rng.choices(items, k=len(items)), strict=True)
         )
         cost.append(100 * (after / before - 1))
         grade.append(100 * (right - left) / len(pairs))
+        if left and right:
+            per_pass.append(100 * (after * left / (before * right) - 1))
 
     def bounds(values):
         q = statistics.quantiles(values, n=40, method="inclusive")
         return f"[{q[0]:+.1f}, {q[-1]:+.1f}]"
 
-    return bounds(cost), bounds(grade)
+    return (
+        bounds(cost),
+        bounds(grade),
+        bounds(per_pass) if len(per_pass) == len(cost) else "—",
+    )
 
 
 def compare(groups, original, candidate):
@@ -231,7 +304,7 @@ def compare(groups, original, candidate):
     losses = sum(y["pass"] < x["pass"] for x, y in pairs.values())
     cheaper = sum(y["observed"] < x["observed"] for x, y in pairs.values())
     both = [(x, y) for x, y in pairs.values() if x["pass"] and y["pass"]]
-    ci, grades = interval(pairs)
+    ci, grades, per_pass = interval(pairs)
     return [
         " ".join(original),
         " ".join(candidate),
@@ -244,6 +317,7 @@ def compare(groups, original, candidate):
         frac(b["observed"] * a["pass"], a["observed"] * b["pass"])
         if a["pass"]
         else "—",
+        per_pass,
         *[
             frac(b[k], a[k])
             for k in ("input", "fresh", "generated", "auto", "uncached", "total")
@@ -286,19 +360,35 @@ def main(paths):
         "[Method](plan.md) · [Pricing](README.md#api-pricing) · [Reproduction](reproduction.md)\n"
     )
     print(
-        "Every attempt contributes to API cost, including failures. Fresh input excludes cache reads. Generated tokens include visible output and reasoning. A dash indicates an undefined ratio.\n"
+        "Every attempt contributes to API cost, including failures. Mean score averages the per-session verifier scores. Fresh input excludes cache reads. Generated tokens include visible output and reasoning. A dash indicates an undefined ratio.\n"
     )
-    summary(groups, views)
+    counts = summary(groups, views)
     conditions = set(next(iter(groups.values())))
-    original, draft, matched, candidate = (
-        ("legacy", views[0]),
-        ("typed", views[0]),
-        ("legacy", views[1]),
-        ("typed", views[1]),
-    )
+    ordered = [
+        (arm, view) for view in views for arm in PROTOCOLS if (arm, view) in conditions
+    ]
+    original, draft = ("legacy", views[0]), ("typed", views[0])
+    candidate = ("typed", views[-1])
+    contrasts = [(original, draft)]
+    if len(views) == 2:
+        matched = ("legacy", views[1])
+        contrasts = [
+            (draft, candidate),
+            (original, candidate),
+            (matched, candidate),
+            (original, matched),
+            *contrasts,
+        ]
+    comparison = [
+        compare(groups, x, y)
+        for x, y in contrasts
+        if x in conditions and y in conditions
+    ]
     print("## Paired changes\n")
     print(
-        "Gains and losses count changed grades. Pass differences use percentage points. The intervals resample tasks with both models together. Base write charges cache writes at the ordinary input rate. No cache prices every input token at that rate.\n"
+        "Gains and losses count changed grades. Pass differences use percentage points. "
+        "Intervals resample tasks with both models together. The cost per pass interval is omitted "
+        "if any draw has no passes in either condition.\n"
     )
     table(
         [
@@ -311,6 +401,19 @@ def main(paths):
             "Cost",
             "95% cost %",
             "USD/pass",
+            "95% USD/pass %",
+        ],
+        [r[:10] for r in comparison],
+    )
+    print("## Token changes and pricing assumptions\n")
+    print(
+        "Base write charges cache writes at the ordinary input rate. No cache prices every input token "
+        "at that rate. The last column counts pairs where both passed and shows their cost change.\n"
+    )
+    table(
+        [
+            "From",
+            "To",
             "Input",
             "Fresh",
             "Generated",
@@ -319,17 +422,7 @@ def main(paths):
             "With auxiliary",
             "Both passed (cost)",
         ],
-        [
-            compare(groups, x, y)
-            for x, y in (
-                (draft, candidate),
-                (original, candidate),
-                (matched, candidate),
-                (original, matched),
-                (original, draft),
-            )
-            if x in conditions and y in conditions
-        ],
+        [r[:2] + r[10:] for r in comparison],
     )
     print("## Sensitivity to task mix and early stops\n")
     print(
@@ -348,20 +441,85 @@ def main(paths):
         ],
         [
             sensitivity(groups, base, candidate)
-            for base in (draft, original, matched)
-            if base in conditions
+            for base, target in contrasts
+            if base in conditions and target == candidate
         ],
+    )
+    flagged = {
+        task
+        for (task, _), block in groups.items()
+        if any(
+            r["timeout"]
+            or r["post_stop_timeout"]
+            or r["background_repeats"]
+            or r["empty_catalog"]
+            for r in block.values()
+        )
+    }
+    if flagged:
+        print("## Sensitivity to incomplete client traces\n")
+        print(
+            "The main totals include every attempt. This diagnostic removes whole tasks with "
+            "an empty catalog, [background repeats or cutoffs](reproduction.md#background-jobs), across both models. "
+            "It measures how much the comparisons depend on these traces.\n"
+        )
+        print(
+            "Affected tasks include "
+            + ", ".join(f"`{task}`" for task in sorted(flagged))
+            + ".\n"
+        )
+        clean = {k: block for k, block in groups.items() if k[0] not in flagged}
+        counts_by_condition = []
+        for key in ordered:
+            overall = totals([block[key] for block in groups.values()])
+            other = totals([block[key] for block in clean.values()]) if clean else {}
+            counts_by_condition.append(
+                [
+                    *key,
+                    overall["empty_catalog"],
+                    overall["background_repeats"],
+                    overall["timeout"],
+                    overall["post_stop_timeout"],
+                    f"{other['pass']}/{len(clean)}" if other else "—",
+                    f"${other['observed'] / 1e9:.5f}" if other else "—",
+                ]
+            )
+        table(
+            [
+                "SDK",
+                "Catalog",
+                "Empty catalog",
+                "Repeats",
+                "Timeout",
+                "Timeout after stop",
+                "Other tasks pass",
+                "Other tasks USD",
+            ],
+            counts_by_condition,
+        )
+    print("## Model output and tool use\n")
+    table(
+        [
+            "Model",
+            "SDK",
+            "Catalog",
+            "Visible",
+            "Reasoning",
+            "Steps",
+            "Search",
+            "MCP calls",
+            "No MCP",
+        ],
+        [r[:3] + r[8:14] for r in counts],
     )
     print("## Discovery and execution\n")
     print(
-        "Search-only cells invoke search without other tools. Use .signature counts these cells whose code contains that property access. Mixed cells also call other tools. Character counts describe displays and are excluded from price calculations.\n"
+        "Search-only cells invoke search without other tools. Use `.signature` counts these cells whose code contains that property access. Mixed cells also call other tools. Character counts describe displays and are excluded from price calculations.\n"
     )
     operations = []
     pages = []
     prices = []
-    for key in (original, draft, matched, candidate):
-        if key not in conditions:
-            continue
+    for key in ordered:
         t = totals([block[key] for block in groups.values()])
         assert t["observed"] == t["input_cost"] + t["read_cost"] + t["output_cost"]
         pages.append(
@@ -454,16 +612,80 @@ def main(paths):
         ],
         prices,
     )
+    if "items" in views:
+        print("## Item declarations and detail calls\n")
+        print(
+            "Only the server declaration changes. Each record count is the number of returned items across successful calls "
+            "to the six affected methods. The call columns include failed attempts. Search includes every ordinary control. "
+            "Printed type counts sessions that displayed at least one complete affected signature from the assigned catalog in a search cell. It can miss a partial or reformatted signature. Every assigned session enters the estimates.\n"
+        )
+        calls = []
+        for key in ordered:
+            values = [b[key] for b in groups.values()]
+            aggregate = totals(values)
+            assert all(
+                r["changed_tools"] in (2, 4, 6)
+                and 0 <= r["visible_tools"] <= r["changed_tools"]
+                and 0 <= r["list_attempts"] + r["detail_attempts"] <= r["calls"]
+                for r in values
+            )
+            calls.append(
+                [
+                    *key,
+                    sum(r["visible_tools"] > 0 for r in values),
+                    sum(r["list_attempts"] > 0 for r in values),
+                    aggregate["list_attempts"],
+                    aggregate["listed_records"],
+                    sum(r["detail_attempts"] > 0 for r in values),
+                    aggregate["detail_attempts"],
+                    aggregate["calls"],
+                    aggregate["errors"],
+                ]
+            )
+        table(
+            [
+                "SDK",
+                "Catalog",
+                "Printed type",
+                "Used lists",
+                "List calls",
+                "Items",
+                "Used details",
+                "Detail calls",
+                "MCP calls",
+                "Errors",
+            ],
+            calls,
+        )
     if "rows" not in views:
         print(
             "See [the comparison key](README.md#reading-the-tables) for the display settings."
         )
     if "rows" in views:
-        counts = [b[candidate]["row_displays"] for b in groups.values()]
-        assert all(b[draft]["row_displays"] == 0 for b in groups.values())
+        enabled = [b[candidate] for b in groups.values()]
+        sizes = totals(enabled)
+        affected = sum(bool(r["row_displays"]) for r in enabled)
+        print("## Compact displays\n")
         print(
-            f"The renderer changed {sum(counts)} displays across {sum(bool(n) for n in counts)}/{len(counts)} sessions with the option enabled."
+            f"The renderer changed {sizes['row_displays']} displays across {affected}/{len(enabled)} sessions with the option enabled. "
+            "The main comparison includes them all.\n"
         )
+        changed = [
+            b for b in groups.values() if b[candidate]["pass"] != b[draft]["pass"]
+        ]
+        untouched = sum(not b[candidate]["row_displays"] for b in changed)
+        print(
+            f"Of {len(changed)} changed grades, {untouched} occurred in pairs where the treatment never rendered a table. "
+            "This breakdown uses outcomes observed after assignment.\n"
+        )
+        if affected:
+            print(
+                f"The [display replay](rows.mjs) recovered {sizes['table_arrays']} complete arrays containing "
+                f"{sizes['table_records']:,} records and reproduced every compact display from matching SDK calls. "
+                f"The same emitted values used {sizes['ordinary_bytes']:,} bytes as ordinary JSON and {sizes['compact_bytes']:,} bytes "
+                f"with the table legend ({frac(sizes['compact_bytes'], sizes['ordinary_bytes'])}). "
+                "These sizes describe only the affected displays. The measured model costs above cover the complete sessions."
+            )
 
 
 if __name__ == "__main__":
