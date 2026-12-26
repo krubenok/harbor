@@ -11,12 +11,11 @@ from pathlib import Path
 import analyze
 import defaults
 from rates import HAIKU, TERRA
+from records import LISTS
 from run import STUDIES, plan
 
 HERE = Path(__file__).parent
 MODELS = {6: HAIKU, 7: TERRA}
-# The separately planned server experiment has no published grades in this snapshot.
-PUBLISHED = [k for k in STUDIES if k != "records"]
 
 
 def rows(name):
@@ -143,6 +142,14 @@ def check(labels):
     coverage = {}
     catalogs = {}
     signature_sizes = {}
+    affected = {
+        r["id"]: sum(
+            len(methods)
+            for service, _, _, methods in LISTS
+            if service.replace("_", "") in {s.lower() for s in r["APIs"].split("+")}
+        )
+        for r in rows("records-tasks")
+    }
     expenses = Counter()
     for label in labels:
         data = rows(label)
@@ -176,6 +183,7 @@ def check(labels):
             assert int(row["errors"]) <= int(row["calls"])
             assert view == "rows" or int(row.get("row_displays", 0)) == 0
             if label == "records":
+                assert int(row["changed_tools"]) == affected[task] > 0
                 size = int(row["signature_delta_chars"])
                 assert size > 0 and size == signature_sizes.setdefault(
                     (arm, int(row["changed_tools"])), size
@@ -204,7 +212,7 @@ def check(labels):
             assert events + tracks == both and events % 2 == tracks % 4 == 0
             details.append([key, events // 2, tracks // 4, both])
         analyze.table(["SDK", "Per event list", "Per track list", "All six"], details)
-    if set(labels) != set(PUBLISHED):
+    if set(labels) != set(STUDIES):
         return
     for label, groups in [
         ("pooled", ("confirm", "transfer")),
@@ -265,4 +273,4 @@ def check(labels):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Checks require Python assertions")
-    check(sys.argv[1:] or PUBLISHED)
+    check(sys.argv[1:] or list(STUDIES))

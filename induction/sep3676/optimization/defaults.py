@@ -123,6 +123,9 @@ def main():
                 title,
                 *count,
                 analyze.frac(count[1], count[0]),
+                analyze.frac(count[1] * a["pass"], count[0] * b["pass"])
+                if a["pass"]
+                else "—",
                 *[
                     analyze.frac(b[key], a[key])
                     for key in ("input_cost", "read_cost", "output_cost")
@@ -151,7 +154,8 @@ def main():
     print("## Tokens and cost sensitivity\n")
     print(
         "Total tokens include cache reads, visible output and reasoning. Fresh input includes cache writes and excludes reads. "
-        "Generated combines visible and reasoning tokens. Costs reflect the observed model mix in each row.\n"
+        "Generated combines visible and reasoning tokens. Tokens/pass divides all tokens, including failed attempts, by passes. "
+        "Costs reflect the observed model mix in each row.\n"
     )
     analyze.table(
         [
@@ -159,6 +163,7 @@ def main():
             "Legacy tokens",
             "Draft tokens",
             "Tokens",
+            "Tokens/pass",
             "Fresh USD",
             "Read USD",
             "Generated USD",

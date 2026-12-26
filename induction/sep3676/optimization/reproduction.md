@@ -11,9 +11,10 @@ python3 check.py
 python3 analyze.py confirm.csv transfer.csv | diff -u pooled.md -
 python3 analyze.py paging.csv fresh.csv | diff -u revised.md -
 python3 defaults.py | diff -u defaults.md -
+python3 analyze.py records.csv | diff -u records.md -
 ```
 
-`check.py` verifies the assigned tasks, order, protocol, models, catalog sizes and successful call counts, then regenerates each table in memory. `analyze.py` checks missing or duplicate conditions, revision IDs, cache accounting, the price tier and each cost. The two `analyze.py` commands pool disjoint task groups within an experiment, giving one vote to each task-model pair. [defaults.py](defaults.py) combines only the original-prompt sessions for all 100 main tasks. The original instructions include the same short task suffix in both arms. The `paging` repeats appear separately as a sensitivity check. `check.py` also compares repeated controls on the same 18 multi-API tasks. It counts changed grades, computes the change in total cost and reports the median absolute per-pair cost change relative to the first run. A single session has one task, one model, one SDK revision and one display policy.
+`check.py` verifies the assigned tasks, order, protocol, models, catalog sizes and successful call counts, then regenerates each table in memory. `analyze.py` checks missing or duplicate conditions, revision IDs, cache accounting, the price tier and each cost. The two `analyze.py` commands pool disjoint task groups within an experiment, giving one vote to each task-model pair. [defaults.py](defaults.py) combines only the original-prompt sessions for all 100 main tasks. The original instructions include the same short task suffix in both arms. The `paging` repeats appear separately as a sensitivity check. `check.py` also compares repeated controls on the same 18 multi-API tasks. It counts changed grades, computes the change in total cost and reports the median absolute per-pair cost change relative to the first run. A single session has one task, one model, one negotiated protocol revision and one display policy. Both protocol revisions run on the same SDK commit.
 
 ## Fresh live runs
 
@@ -129,6 +130,8 @@ done
 ```
 
 In `records`, the exporter checks every offered catalog against the original server for the same task. The only permitted difference is the specified item declarations. `list_attempts` and `detail_attempts` count calls to the affected methods on the gateway, including failures. `listed_records` counts the number of records in successful list calls. A column named `changed_tools` records how many declarations differ between the two versions of the catalog. The exporter invokes [the actual OpenCode search runtime](discovery.mjs) on both catalogs. `signature_delta_chars` measures the additional characters for one copy of each changed signature. `visible_tools` counts distinct changed tools whose exact assigned signature appeared as plain or JSON-escaped text in a cell that called search. This can miss a partial or reformatted signature. It does not tell us if a model relied on that text.
+
+We added a diagnostic for repeated data after starting the server comparison. `completed_details` counts successful detail lookups. `matching_details` counts how many return exactly the same JSON record as an item in any earlier successful list result for that detail method in the same session. The exporter uses the [gateway's snapshots](../sdk-ptc/gateway.py) in simulator order and sorts object keys. It checks the entire record, including nested values. Two identical reads may run concurrently or be necessary to check for changes. This count does not estimate how many calls an application could safely remove.
 
 An `empty_catalog` flag records a successful SDK discovery with no tools in the initial Code Mode prompt. The exporter only accepts this exception for a failed, single-step run with no cells or calls. Each other session must have the same initial and final catalog and match its peers' catalog for the same task and display settings.
 

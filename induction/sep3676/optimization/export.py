@@ -269,23 +269,34 @@ def audit_items(baseline, run, view):
         if view == "items":
             assert offered == base
         lists = {
-            f"{service}-{method}": field
-            for service, field, _, methods in LISTS
+            f"{service}-{method}": (field, f"{service}-{detail}")
+            for service, field, detail, methods in LISTS
             for method in methods
         }
-        details = {f"{service}-{detail}" for service, _, detail, _ in LISTS}
-        items = sum(
-            len(result[lists[name]])
-            for line in f
-            for name, _, result in [json.loads(line)]
-            if name in lists
-        )
+        seen = {name: set() for _, name in lists.values()}
+        items = completed = matches = 0
+        # Gateway snapshots are in simulator order, including concurrent calls.
+        # Equal responses alone do not establish that a call could be skipped.
+        for line in f:
+            name, _, result = json.loads(line)
+            if name in lists:
+                field, detail = lists[name]
+                items += len(result[field])
+                seen[detail].update(
+                    json.dumps(r, sort_keys=True) for r in result[field]
+                )
+            elif name in seen:
+                completed += 1
+                matches += json.dumps(result, sort_keys=True) in seen[name]
     attempts = json.loads(run.with_suffix(".calls").read_text())
+    assert completed == sum(name in seen and not error for name, error, _ in attempts)
     return dict(
         changed_tools=changed,
         list_attempts=sum(name in lists for name, _, _ in attempts),
-        detail_attempts=sum(name in details for name, _, _ in attempts),
+        detail_attempts=sum(name in seen for name, _, _ in attempts),
         listed_records=items,
+        completed_details=completed,
+        matching_details=matches,
     )
 
 

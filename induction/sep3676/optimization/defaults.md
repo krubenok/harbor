@@ -43,18 +43,18 @@ Repeat controls substitute [the second runs](paging.csv) on 18 multi-API tasks f
 
 ## Tokens and cost sensitivity
 
-Total tokens include cache reads, visible output and reasoning. Fresh input includes cache writes and excludes reads. Generated combines visible and reasoning tokens. Costs reflect the observed model mix in each row.
+Total tokens include cache reads, visible output and reasoning. Fresh input includes cache writes and excludes reads. Generated combines visible and reasoning tokens. Tokens/pass divides all tokens, including failed attempts, by passes. Costs reflect the observed model mix in each row.
 
-| Panel           | Legacy tokens | Draft tokens | Tokens | Fresh USD | Read USD | Generated USD |
-| --------------- | ------------- | ------------ | ------ | --------- | -------- | ------------- |
-| All             | 9698117       | 9708897      | +0.1%  | -3.0%     | -3.0%    | -0.6%         |
-| Haiku           | 5461208       | 5663255      | +3.7%  | +2.3%     | +3.7%    | +9.6%         |
-| Terra           | 4236909       | 4045642      | -4.5%  | -3.6%     | -4.8%    | -2.5%         |
-| Multi-API       | 3962781       | 3771827      | -4.8%  | -4.8%     | -7.3%    | +0.6%         |
-| Single-API      | 5735336       | 5937070      | +3.5%  | -1.9%     | +0.1%    | -1.0%         |
-| Last 50         | 3670064       | 3771324      | +2.8%  | -6.2%     | -3.9%    | +1.2%         |
-| Repeat controls | 9426350       | 9564507      | +1.5%  | -0.4%     | -3.3%    | -0.9%         |
-| No exceptions   | 9210364       | 9202614      | -0.1%  | -4.1%     | -5.0%    | +1.5%         |
+| Panel           | Legacy tokens | Draft tokens | Tokens | Tokens/pass | Fresh USD | Read USD | Generated USD |
+| --------------- | ------------- | ------------ | ------ | ----------- | --------- | -------- | ------------- |
+| All             | 9698117       | 9708897      | +0.1%  | -2.4%       | -3.0%     | -3.0%    | -0.6%         |
+| Haiku           | 5461208       | 5663255      | +3.7%  | -1.2%       | +2.3%     | +3.7%    | +9.6%         |
+| Terra           | 4236909       | 4045642      | -4.5%  | -4.5%       | -3.6%     | -4.8%    | -2.5%         |
+| Multi-API       | 3962781       | 3771827      | -4.8%  | -25.5%      | -4.8%     | -7.3%    | +0.6%         |
+| Single-API      | 5735336       | 5937070      | +3.5%  | +4.3%       | -1.9%     | +0.1%    | -1.0%         |
+| Last 50         | 3670064       | 3771324      | +2.8%  | +3.9%       | -6.2%     | -3.9%    | +1.2%         |
+| Repeat controls | 9426350       | 9564507      | +1.5%  | -1.1%       | -0.4%     | -3.3%    | -0.9%         |
+| No exceptions   | 9210364       | 9202614      | -0.1%  | -1.4%       | -4.1%     | -5.0%    | +1.5%         |
 
 Base write prices cache writes at ordinary input rates. No cache also removes read discounts. With auxiliary uses the complete recorded OpenCode session totals. The final column shows how many pairs both passed and their change in spend.
 

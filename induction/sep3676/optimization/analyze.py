@@ -174,6 +174,8 @@ def load(paths):
                             "list_attempts",
                             "detail_attempts",
                             "listed_records",
+                            "completed_details",
+                            "matching_details",
                         )
                     },
                 }
@@ -626,7 +628,14 @@ def main(paths):
             assert all(
                 r["changed_tools"] in (2, 4, 6)
                 and 0 <= r["visible_tools"] <= r["changed_tools"]
-                and 0 <= r["list_attempts"] + r["detail_attempts"] <= r["calls"]
+                and 0
+                <= r["matching_details"]
+                <= r["completed_details"]
+                <= r["detail_attempts"]
+                and 0 <= r["list_attempts"] <= r["calls"] - r["detail_attempts"]
+                and r["detail_attempts"] - r["completed_details"] <= r["errors"]
+                and (not r["listed_records"] or r["list_attempts"])
+                and (not r["matching_details"] or r["listed_records"])
                 for r in values
             )
             calls.append(
@@ -638,6 +647,8 @@ def main(paths):
                     aggregate["listed_records"],
                     sum(r["detail_attempts"] > 0 for r in values),
                     aggregate["detail_attempts"],
+                    aggregate["completed_details"],
+                    aggregate["matching_details"],
                     aggregate["calls"],
                     aggregate["errors"],
                 ]
@@ -652,10 +663,73 @@ def main(paths):
                 "Items",
                 "Used details",
                 "Detail calls",
+                "Completed",
+                "Matched",
                 "MCP calls",
                 "Errors",
             ],
             calls,
+        )
+        print(
+            "Completed counts successful detail lookups. Matched counts those with an entire result identical to an item "
+            "the same service had listed earlier in simulator order. This secondary check measures repeated data. "
+            "Calls can overlap, and an agent may have good reason to verify that a record is still current.\n"
+        )
+        print("## Results by advertised service\n")
+        print(
+            "This secondary breakdown uses the services in each catalog, regardless of whether the model "
+            "called them. Each arrow runs from ordinary to more specific item declarations with the protocol held fixed. "
+            "Fewer/more counts pairs that used fewer or more detail calls with specific item types. "
+            "A single loop can account for hundreds of calls. Each task contributes one pair per model.\n"
+        )
+        sections = []
+        for n, service in ((2, "Calendar"), (4, "Tracks"), (6, "Both")):
+            subset = [b for b in groups.values() if b[draft]["changed_tools"] == n]
+            if not subset:
+                continue
+            assert all(r["changed_tools"] == n for b in subset for r in b.values())
+            for arm in PROTOCOLS:
+                x, y = [totals([b[arm, v] for b in subset]) for v in views]
+                changes = [
+                    b[arm, "items"]["detail_attempts"]
+                    - b[arm, "search"]["detail_attempts"]
+                    for b in subset
+                ]
+                sections.append(
+                    [
+                        service,
+                        arm,
+                        len(subset),
+                        *[
+                            f"{x[k]} → {y[k]}"
+                            for k in (
+                                "pass",
+                                "list_attempts",
+                                "detail_attempts",
+                                "calls",
+                            )
+                        ],
+                        f"{sum(d < 0 for d in changes)}/{sum(d > 0 for d in changes)}",
+                        frac(y["observed"], x["observed"]),
+                        frac(y["observed"] * x["pass"], x["observed"] * y["pass"])
+                        if x["pass"]
+                        else "—",
+                    ]
+                )
+        table(
+            [
+                "Services",
+                "SDK",
+                "Pairs",
+                "Pass",
+                "List calls",
+                "Detail calls",
+                "MCP calls",
+                "Fewer/more",
+                "Cost",
+                "USD/pass",
+            ],
+            sections,
         )
     if "rows" not in views:
         print(
