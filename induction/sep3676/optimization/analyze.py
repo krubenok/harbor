@@ -33,6 +33,18 @@ def load(paths):
                     int(r[k]) for k in ("input_uncached", "cache_read", "cache_write")
                 )
                 assert charge(p, r) == int(r["cost_nusd"])
+                assert int(r["session_cost_nusd"]) >= int(r["cost_nusd"])
+                aux = [
+                    int(r["aux_" + k])
+                    for k in (
+                        "input_uncached",
+                        "cache_read",
+                        "cache_write",
+                        "output",
+                        "reasoning",
+                    )
+                ]
+                assert min(aux) >= 0
                 key = (r["task"], model)
                 assert (arm, view) not in groups[key], (
                     "Duplicate session or overlapping task sets"
@@ -64,6 +76,12 @@ def load(paths):
                     "fresh": int(r["input"]) - int(r["cache_read"]),
                     "generated": int(r["output"]) + int(r["reasoning"]),
                     "observed": charge(p, r),
+                    "total": int(r["session_cost_nusd"]),
+                    "auxiliary": sum(aux),
+                    "input_cost": int(r["input_uncached"]) * p.input
+                    + int(r["cache_write"]) * p.write,
+                    "read_cost": int(r["cache_read"]) * p.read,
+                    "output_cost": (int(r["output"]) + int(r["reasoning"])) * p.output,
                     "auto": charge(p, r, "auto"),
                     "uncached": charge(p, r, "uncached"),
                     "zero": int(r["calls"] == "0"),
@@ -203,7 +221,7 @@ def compare(groups, original, candidate):
         else "—",
         *[
             frac(b[k], a[k])
-            for k in ("input", "fresh", "generated", "auto", "uncached")
+            for k in ("input", "fresh", "generated", "auto", "uncached", "total")
         ],
         f"{len(both)} ({frac(sum(y['observed'] for _, y in both), sum(x['observed'] for x, _ in both))})",
     ]
@@ -273,6 +291,7 @@ def main(paths):
             "Generated",
             "Base write",
             "No cache",
+            "With auxiliary",
             "Both passed (cost)",
         ],
         [
@@ -313,10 +332,24 @@ def main(paths):
         "Search-only cells invoke search without other tools. Use .signature counts these cells whose code contains that property access. Mixed cells also call other tools. Character counts describe displays and are excluded from price calculations.\n"
     )
     operations = []
+    prices = []
     for key in (original, draft, matched, candidate):
         if key not in conditions:
             continue
         t = totals([block[key] for block in groups.values()])
+        assert t["observed"] == t["input_cost"] + t["read_cost"] + t["output_cost"]
+        prices.append(
+            [
+                *key,
+                *(
+                    f"${t[k] / 1e9:.6f}"
+                    for k in ("input_cost", "read_cost", "output_cost")
+                ),
+                t["auxiliary"],
+                f"${(t['total'] - t['observed']) / 1e9:.6f}",
+                f"${t['total'] / 1e9:.6f}",
+            ]
+        )
         operations.append(
             [
                 *key,
@@ -344,6 +377,23 @@ def main(paths):
             "Invalid inputs",
         ],
         operations,
+    )
+    print("## Estimated cost breakdown\n")
+    print(
+        "Fresh input includes cache writes. Generated includes reasoning. Auxiliary usage is the difference between OpenCode session totals and the assistant steps. The final column includes that difference.\n"
+    )
+    table(
+        [
+            "SDK",
+            "Catalog",
+            "Fresh input",
+            "Cache reads",
+            "Generated",
+            "Auxiliary tokens",
+            "Auxiliary USD",
+            "Session USD",
+        ],
+        prices,
     )
     if "rows" not in views:
         print(

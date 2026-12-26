@@ -76,6 +76,25 @@ def inspect(db, sid, row, names, view):
     assert max(contexts) <= PRICES[row["model"]][0]
     assert step_total == charge(price(row["model"], 0), row)
     row["cost_nusd"] = step_total
+    # A separate small request (e.g. title generation) can contribute to the
+    # session even though it is absent from the main assistant steps.
+    *counters, session_usd = db.execute(
+        """select tokens_input, tokens_cache_read, tokens_cache_write,
+        tokens_output, tokens_reasoning, cost from session_v2 where id=?""",
+        (sid,),
+    ).fetchone()
+    for field, total in zip(
+        ("input_uncached", "cache_read", "cache_write", "output", "reasoning"),
+        counters,
+        strict=True,
+    ):
+        assert total >= int(row[field])
+        row["aux_" + field] = total - int(row[field])
+    row["session_cost_nusd"] = round(session_usd * 1e9)
+    assert row["session_cost_nusd"] >= step_total
+    assert not db.execute(
+        "select 1 from session_v2 where parent_id=? limit 1", (sid,)
+    ).fetchone()
     searches = chars = mixed = only = signature = 0
     for (data,) in db.execute(
         "select data from session_part where type='tool' and session_id=?", (sid,)
