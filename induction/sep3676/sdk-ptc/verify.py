@@ -150,9 +150,10 @@ def main():
         rows = list(csv.DictReader(source))
     with (root / "selection.csv").open(newline="") as source:
         tasks = [r["id"] for r in csv.DictReader(source) if r["split"] == "main"]
-    assert sys.argv[1] in ("pilot", "all")
-    cohort = models[6:] if sys.argv[1] == "pilot" else models
-    expected = {(t, m, a) for t in tasks for m in cohort for a in ("legacy", "typed")}
+    assert sys.argv[1] in ("pilot", "all", "typed")
+    cohort = models if sys.argv[1] == "all" else models[6:]
+    arms = ("typed",) if sys.argv[1] == "typed" else ("legacy", "typed")
+    expected = {(t, m, a) for t in tasks for m in cohort for a in arms}
     assert {(r["task"], r["model"], r["arm"]) for r in rows} == expected and len(
         rows
     ) == len(expected)

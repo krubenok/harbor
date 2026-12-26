@@ -4,7 +4,6 @@ import csv
 import json
 import sqlite3
 import sys
-from collections import Counter
 from pathlib import Path
 
 from rates import HAIKU, TERRA, charge, check_snapshot, price, PRICES
@@ -122,29 +121,34 @@ def export(label):
         for r in records:
             results[directory, r["task"], r["model"], r["arm"]] = r
     sessions, catalogs, rows = set(), {}, []
+    previous = {}
     for _, task, m, order, view, arm, directory in jobs:
         model = {6: HAIKU, 7: TERRA}[m]
         record = results.pop((directory, task, model, arm))
-        assert (
-            record["row_displays"]
-            == record["shared_displays"]
-            == record["complexity_steps"]
-            == "0"
-        )
+        assert record["shared_displays"] == record["complexity_steps"] == "0"
+        assert view == "rows" or record["row_displays"] == "0"
         row: dict[str, str | int] = {name: record[name] for name in FIELDS}
         row.update(view=view, position=order + 1)
+        if label == "display":
+            row["row_displays"] = int(record["row_displays"])
         run = directory / "expanded/runs" / f"{task}-{m}-{arm}"
         sid = json.loads(run.with_suffix(".json").read_text())["session"]
         assert sid not in sessions
         sessions.add(sid)
+        start, end = db.execute(
+            "select time_created, time_idle from session_v2 where id=?", (sid,)
+        ).fetchone()
+        assert previous.get((task, model), 0) <= start <= end
+        previous[task, model] = end
         with run.with_suffix(".private").open() as f:
             names = {t["name"] for t in json.loads(f.readline())["catalog"]}
         assert len(names) == int(row["catalog_entries"])
         catalog = inspect(db, sid, row, names, view)
-        assert catalog == catalogs.setdefault((task, view), catalog)
+        assert catalog == catalogs.setdefault(
+            (task, view in ("both", "stubs")), catalog
+        )
         rows.append(row)
     assert not results and len(rows) == len(jobs)
-    assert len(Counter(x["task"] for x in rows)) * 8 == len(rows)
     db.close()
     return rows
 

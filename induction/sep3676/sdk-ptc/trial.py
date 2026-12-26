@@ -50,6 +50,8 @@ async def trial(b, model, arm, base):
             env["OPENCODE_SEP3676_STUBS"] = "gw"
         if os.environ.get("SEP3676_CUE") == "1":
             env["OPENCODE_SEP3676_GUIDANCE"] = "types"
+        if typed and os.environ.get("SEP3676_ROWS") == "1":
+            env["OPENCODE_SEP3676_ROWS"] = "1"
         prompt = (
             b.prompt
             + "\nUse the gw tools. Keep intermediate MCP results in persistent Code Mode variables. Pass values directly to later calls and return only what you need to decide next. Read again when the source may have changed."

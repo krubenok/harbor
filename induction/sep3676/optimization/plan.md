@@ -28,3 +28,9 @@ The primary comparison is **typed guide vs typed search**. Also compare typed gu
 Prefer lower total spend at the same or better observed pass count. Check cost per pass including failed attempts and report the same-task cost on pairs where both succeeded. Check model differences, early stops, cached input pricing and the effect of large individual tasks. Treat a fall in passes, or cost savings driven by abandoning work early, as a reason to keep the change experimental. Keep the instruction optional even when point estimates improve. A single run per cell cannot establish reliability or equivalence.
 
 The primary price calculation uses measured cache reads and writes, visible output and reasoning at the pinned API rates. Sensitivity checks charge writes at ordinary input rates and then remove all cache discounts. Task-level resampling keeps each pair of models and all four conditions together. Report the central 95% of 10,000 draws with replacement using seed 3676. These intervals measure sensitivity to task mix and omit run-to-run variance.
+
+## Separate test of typed result display
+
+We added this comparison after planning the discovery experiment. It keeps the draft, short cue and SDK fixed across 36 more matched pairs on the same 18 multi-API tasks. Randomize the order of fresh control and treatment sessions within each pair with seed 18380. The [existing renderer](https://github.com/krubenok/opencode/blob/cf8e1562f6682ad4629078645b720a263bf94203/packages/core/src/codemode/typed-rows.ts) may show a validated, unchanged array of records as columns and rows when the program explicitly emits it and the conversion saves space. Only the treatment enables it. The program always retains the original array.
+
+Count all assigned sessions, including ones where the display never changes. Count actual displays separately. Do not pool these sessions with the discovery comparisons or select tasks based on which ones triggered the renderer.

@@ -1,4 +1,4 @@
-"""Run four randomized full Code Mode sessions per task and model."""
+"""Run randomized full Code Mode sessions per task and model."""
 
 import argparse
 import csv
@@ -15,6 +15,7 @@ STUDIES = {
     "cue": (7362, ("guide", "both")),
     "confirm": (11028, ("search", "guide")),
     "transfer": (14704, ("search", "guide")),
+    "display": (18380, ("guide", "rows")),
 }
 MODELS = (6, 7)
 ARMS = ("legacy", "typed")
@@ -34,10 +35,12 @@ def plan(label):
     ]
     assert tasks and len(tasks) == len(set(tasks))
     rng = random.Random(seed)
-    treatments = list(itertools.product(views, ARMS))
-    # Rotate each shuffle to balance the order across blocks of four jobs.
+    treatments = list(
+        itertools.product(views, ("typed",) if label == "display" else ARMS)
+    )
+    # Rotate each shuffle to balance the order across blocks.
     for n, (task, model) in enumerate(itertools.product(tasks, MODELS)):
-        offset = n % 4
+        offset = n % len(treatments)
         if not offset:
             rng.shuffle(treatments)
         for i, (view, arm) in enumerate(treatments[offset:] + treatments[:offset]):
@@ -52,7 +55,8 @@ def run(block):
             env={
                 **os.environ,
                 "SEP3676_VIEW": "stubs" if view in ("stubs", "both") else "search",
-                "SEP3676_CUE": str(int(view in ("guide", "both"))),
+                "SEP3676_CUE": str(int(view in ("guide", "both", "rows"))),
+                "SEP3676_ROWS": str(int(view == "rows")),
             },
             cwd=directory,
             check=False,
@@ -80,7 +84,10 @@ if __name__ == "__main__":
             results = list(
                 pool.map(
                     run,
-                    [jobs[n : n + 4] for n in range(0, len(jobs), 4)],
+                    [
+                        list(g)
+                        for _, g in itertools.groupby(jobs, key=lambda job: job[0])
+                    ],
                 )
             )
         if not all(results):

@@ -67,15 +67,19 @@ def load(paths):
                     "auto": charge(p, r, "auto"),
                     "uncached": charge(p, r, "uncached"),
                     "zero": int(r["calls"] == "0"),
+                    "row_displays": int(r.get("row_displays", 0)),
                 }
     assert groups and len(catalog) == 2
-    views = [v for v in ("search", "guide", "stubs", "both") if v in catalog]
+    views = [v for v in ("search", "guide", "stubs", "both", "rows") if v in catalog]
     assert len(views) == 2
+    arms = ("typed",) if "rows" in views else tuple(PROTOCOLS)
     for task, _ in groups:
         for model in MODELS:
             block = groups[task, model]
-            assert set(block) == set(itertools.product(PROTOCOLS, views))
-            assert {r["position"] for r in block.values()} == {1, 2, 3, 4}
+            assert set(block) == set(itertools.product(arms, views))
+            assert {r["position"] for r in block.values()} == set(
+                range(1, len(block) + 1)
+            )
             assert len({r["catalog_entries"] for r in block.values()}) == 1
     return groups, views
 
@@ -108,6 +112,8 @@ def summary(groups, views):
             block for (_, m), block in groups.items() if model is None or m == model
         ]
         for arm, view in itertools.product(PROTOCOLS, views):
+            if (arm, view) not in subset[0]:
+                continue
             x = totals([b[arm, view] for b in subset])
             cost = x["observed"] / 1e9
             counts.append(
@@ -203,14 +209,53 @@ def compare(groups, original, candidate):
     ]
 
 
+def sensitivity(groups, left, right):
+    # Vary the mix of tasks and check how much ordinary model stops matter.
+    pairs = [(task, block[left], block[right]) for (task, _), block in groups.items()]
+    shifts = []
+    for omitted in {task for task, _, _ in pairs}:
+        kept = [(x, y) for t, x, y in pairs if t != omitted]
+        if kept:
+            shifts.append(
+                sum(y["observed"] for _, y in kept)
+                / sum(x["observed"] for x, _ in kept)
+                - 1
+            )
+    active = [(x, y) for _, x, y in pairs if x["calls"] and y["calls"]]
+    return [
+        " ".join(left),
+        " ".join(right),
+        f"{statistics.median(y['observed'] / x['observed'] - 1 for _, x, y in pairs):+.1%}",
+        f"[{min(shifts):+.1%}, {max(shifts):+.1%}]" if shifts else "—",
+        len(active),
+        frac(
+            sum(y["observed"] for _, y in active), sum(x["observed"] for x, _ in active)
+        ),
+        sum(x["pass"] for x, _ in active),
+        sum(y["pass"] for _, y in active),
+    ]
+
+
 def main(paths):
     groups, views = load(paths)
+    print("# Full Code Mode results\n")
+    print(
+        "[Method](plan.md) · [Pricing](README.md#api-pricing) · [Reproduction](reproduction.md)\n"
+    )
+    print(
+        "Every attempt contributes to API cost, including failures. Fresh input excludes cache reads. Generated tokens include visible output and reasoning. A dash indicates an undefined ratio.\n"
+    )
     summary(groups, views)
+    conditions = set(next(iter(groups.values())))
     original, draft, matched, candidate = (
         ("legacy", views[0]),
         ("typed", views[0]),
         ("legacy", views[1]),
         ("typed", views[1]),
+    )
+    print("## Paired changes\n")
+    print(
+        "Gains and losses count changed grades. Pass differences use percentage points. The intervals resample tasks with both models together. Base write charges cache writes at the ordinary input rate. No cache prices every input token at that rate.\n"
     )
     table(
         [
@@ -239,10 +284,38 @@ def main(paths):
                 (original, matched),
                 (original, draft),
             )
+            if x in conditions and y in conditions
         ],
+    )
+    print("## Sensitivity to task mix and early stops\n")
+    print(
+        "The range removes one entire task at a time. The last four columns restrict the pairs to sessions where both made an MCP call. This is a diagnostic subset selected after running the models.\n"
+    )
+    table(
+        [
+            "From",
+            "To",
+            "Median cost change",
+            "Leave one out",
+            "Pairs",
+            "Cost",
+            "Pass before",
+            "Pass after",
+        ],
+        [
+            sensitivity(groups, base, candidate)
+            for base in (draft, original, matched)
+            if base in conditions
+        ],
+    )
+    print("## Discovery and execution\n")
+    print(
+        "Search-only cells invoke search without other tools. Use .signature counts these cells whose code contains that property access. Mixed cells also call other tools. Character counts describe displays and are excluded from price calculations.\n"
     )
     operations = []
     for key in (original, draft, matched, candidate):
+        if key not in conditions:
+            continue
         t = totals([block[key] for block in groups.values()])
         operations.append(
             [
@@ -272,6 +345,16 @@ def main(paths):
         ],
         operations,
     )
+    if "rows" not in views:
+        print(
+            "See [the comparison key](README.md#reading-the-tables) for the display settings."
+        )
+    if "rows" in views:
+        counts = [b[candidate]["row_displays"] for b in groups.values()]
+        assert all(b[draft]["row_displays"] == 0 for b in groups.values())
+        print(
+            f"The renderer changed {sum(counts)} displays across {sum(bool(n) for n in counts)}/{len(counts)} sessions with the option enabled."
+        )
 
 
 if __name__ == "__main__":
